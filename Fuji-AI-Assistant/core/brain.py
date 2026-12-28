@@ -493,69 +493,110 @@ class Brain:
         if local is not None:
             yield from split_sentences(local)
             return
-        # v1.5: key ছাড়াই ফ্রি AI মস্তিষ্ক (ফোনের মতোই) — Ollama-র আগেই
-        try:
-            from core.free_brain import free_chat
-            free = free_chat(text)
-        except Exception:
-            free = None
-        if free:
-            self.history.append(BrainResponse(
-                success=True, raw=free, data={"answer": free}))
-            yield from split_sentences(free)
-            return
-        if requests is None or not self.ping():
+        # v2.7.4: ফ্রি অনলাইন মস্তিষ্ক আর নিজের PC-র Ollama
+        # একসাথে দৌড়ায় — যে আগে প্রথম বাক্য দেবে, তার উত্তরই
+        # বলা শুরু হবে। আগে ফ্রি মস্তিষ্কের জন্য পুরো অপেক্ষা
+        # করে তারপর Ollama-তে যাওয়া হতো, তাই কণ্ঠ দেরিতে আসত।
+        import queue as _queue
+        events: "_queue.Queue" = _queue.Queue()
+
+        def _free_producer():
+            try:
+                from core.free_brain import free_chat
+                free = free_chat(text)
+            except Exception:
+                free = None
+            if free:
+                for sentence in split_sentences(free):
+                    events.put(("free", sentence))
+            events.put(("free", None))
+
+        def _ollama_producer():
+            collected = []
+            try:
+                if requests is None or not self.ping():
+                    events.put(("ollama", None))
+                    return
+                payload = {
+                    "model": self.model,
+                    "prompt": self._stream_prompt(text),
+                    "stream": True,
+                    "keep_alive": keep_alive(),
+                    "options": {
+                        "temperature": 0.45, "top_p": 0.9,
+                        "num_ctx": 2048,
+                        "num_predict": max_tokens(),
+                        "num_thread": 4,
+                    },
+                }
+                streamer = SentenceStreamer()
+                with requests.post(self.url, json=payload, stream=True,
+                                   timeout=(2, REQUEST_TIMEOUT)) as response:
+                    response.raise_for_status()
+                    for line in response.iter_lines():
+                        if not line:
+                            continue
+                        try:
+                            chunk = json.loads(line)
+                        except (ValueError, TypeError):
+                            continue
+                        piece = chunk.get("response", "")
+                        if piece:
+                            collected.append(piece)
+                            for sentence in streamer.feed(piece):
+                                events.put(("ollama", sentence))
+                        if chunk.get("done"):
+                            break
+                for sentence in streamer.flush():
+                    events.put(("ollama", sentence))
+                full = "".join(collected).strip()
+                if full:
+                    events.put(("ollama_full", full))
+            except Exception as exc:
+                logger.warning("ollama stream failed: %s", exc)
+                self._ping_cache = (0.0, False)
+            events.put(("ollama", None))
+
+        threading.Thread(target=_free_producer, daemon=True,
+                         name="ayesha-brain-free").start()
+        threading.Thread(target=_ollama_producer, daemon=True,
+                         name="ayesha-brain-ollama").start()
+        winner = None
+        finished = set()
+        spoken = []
+        deadline = time.monotonic() + 15
+        while len(finished) < 2:
+            timeout = max(0.1, deadline - time.monotonic())
+            try:
+                source, sentence = events.get(timeout=timeout)
+            except Exception:
+                break
+            if source == "ollama_full":
+                if winner == "ollama":
+                    self.history.append(BrainResponse(
+                        success=True, raw=sentence,
+                        data={"answer": sentence}))
+                continue
+            if sentence is None:
+                finished.add(source)
+                if winner == source:
+                    break
+                continue
+            if winner is None:
+                winner = source
+            if source != winner:
+                continue
+            spoken.append(sentence)
+            yield sentence
+        if not spoken:
             yield from split_sentences(self._offline_answer(text))
             return
-
-        payload = {
-            "model": self.model,
-            "prompt": self._stream_prompt(text),
-            "stream": True,
-            "keep_alive": keep_alive(),
-            "options": {
-                "temperature": 0.45,
-                "top_p": 0.9,
-                "num_ctx": 2048,
-                "num_predict": max_tokens(),
-                "num_thread": 4,
-            },
-        }
-        streamer = SentenceStreamer()
-        collected = []
-        try:
-            # Short connect timeout: fail fast to the fallback instead
-            # of hanging the reply if Ollama is wedged.
-            with requests.post(self.url, json=payload, stream=True,
-                               timeout=(3, REQUEST_TIMEOUT)) as response:
-                response.raise_for_status()
-                for line in response.iter_lines():
-                    if not line:
-                        continue
-                    try:
-                        chunk = json.loads(line)
-                    except (ValueError, TypeError):
-                        continue
-                    piece = chunk.get("response", "")
-                    if piece:
-                        collected.append(piece)
-                        yield from streamer.feed(piece)
-                    if chunk.get("done"):
-                        break
-            yield from streamer.flush()
-        except Exception as exc:
-            logger.warning("ask_stream failed: %s", exc)
-            self._ping_cache = (0.0, False)  # re-check next time
-            if not collected:
-                yield from split_sentences(self._offline_answer(text))
-                return
-            yield "দুঃখিত, মাঝপথে উত্তরটা থেমে গেল।"
-        full = "".join(collected).strip()
-        if full:
+        if winner == "free":
+            full = " ".join(spoken).strip()
             self.history.append(BrainResponse(
                 success=True, raw=full, data={"answer": full}))
-            if len(self.history) > MAX_HISTORY:
-                self.history.pop(0)
+        if len(self.history) > MAX_HISTORY:
+            del self.history[:-MAX_HISTORY]
 
     def ask_text(self, text: str) -> str:
         """Return a spoken-style Bengali answer (joined ask_stream).

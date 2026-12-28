@@ -15,11 +15,13 @@ a = Analysis(
         ('assets', 'assets'),
         ('ui/vrm_avatar/viewer.html', 'ui/vrm_avatar'),
         ('ayesha_settings.json', '.'),
+        ('ayesha.ico', '.'),
+        ('remote/static', 'remote/static'),
     ],
     hiddenimports=[
         'customtkinter',
         'PIL', 'PIL.Image', 'PIL.ImageDraw', 'PIL.ImageFont', 'PIL.ImageTk',
-        'edge_tts',
+        'edge_tts', 'remote.server', 'remote.wol',
         'speech_recognition',
         'pyaudio',
         'pyttsx3', 'pyttsx3.drivers', 'pyttsx3.drivers.sapi5',
@@ -56,5 +58,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=None,
+    icon='ayesha.ico',
 )

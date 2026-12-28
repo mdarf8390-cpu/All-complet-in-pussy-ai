@@ -161,6 +161,12 @@ class AyeshaApp:
             self.ctk = ctk
             self.app = ctk.CTk()
             self.app.title("✨ Ayesha — Ultra Advanced AI Assistant")
+            try:
+                _ico = BASE_DIR / "ayesha.ico"
+                if _ico.exists():
+                    self.app.iconbitmap(default=str(_ico))
+            except Exception:
+                pass
             self.app.geometry("1100x800")
             self.app.minsize(900, 640)
             self.app.configure(fg_color=self.BG)
@@ -191,6 +197,12 @@ class AyeshaApp:
                 titles,
                 text="Ultra Advanced AI · Phone + PC · কথা বললেই উত্তর দেবে",
                 font=("Segoe UI", 13), text_color=self.MUTED).pack(anchor="w")
+            self.connect_btn = ctk.CTkButton(
+                header, text="📱 ফোন কানেক্ট করো", width=190, height=48,
+                corner_radius=50, font=("Segoe UI", 15, "bold"),
+                fg_color="#0891B2", hover_color="#06B6D4",
+                command=self._show_phone_connect)
+            self.connect_btn.pack(side="right", padx=6, pady=10)
             self.mic_pill = ctk.CTkLabel(
                 header, text="  🌙 মাইক OFF  ", font=("Segoe UI", 13, "bold"),
                 text_color=self.MUTED, fg_color=self.SURFACE2,
@@ -314,6 +326,12 @@ class AyeshaApp:
         self.mic_pill = None
         self.app = tk.Tk()
         self.app.title("✨ Ayesha — Ultra Advanced AI Assistant")
+        try:
+            _ico = BASE_DIR / "ayesha.ico"
+            if _ico.exists():
+                self.app.iconbitmap(default=str(_ico))
+        except Exception:
+            pass
         self.app.geometry("980x720")
         self.app.configure(bg=self.BG)
         tk.Label(self.app, text="✨ Ayesha", font=("Segoe UI", 28, "bold"),
@@ -322,6 +340,11 @@ class AyeshaApp:
         tk.Label(self.app, text="হ্যালো, Arafat ✨  আজ কী করতে পারি?",
                  font=("Segoe UI", 14), bg=self.BG,
                  fg=self.MUTED).pack(anchor="w", padx=24, pady=(2, 6))
+        tk.Button(self.app, text="📱 ফোন কানেক্ট করো",
+                  font=("Segoe UI", 15, "bold"), bg="#0891B2", fg="white",
+                  activebackground="#06B6D4", relief="flat", padx=20,
+                  pady=10, command=self._show_phone_connect
+                  ).pack(anchor="w", padx=24, pady=6)
         chips = tk.Frame(self.app, bg=self.BG)
         chips.pack(padx=24, fill="x")
         for label, cmd in [("📖 গল্প বলো", "একটা গল্প বলো"),
@@ -394,6 +417,72 @@ class AyeshaApp:
                                      font=("Segoe UI", 11), bg=self.BG,
                                      fg=self.CYAN)
         self.status_label.pack(pady=(0, 8))
+
+    def _show_phone_connect(self):
+        """📱 ফোন কানেক্ট করো বাটন: টিপলেই ফোন-PC যোগ করার
+        ঠিকানা + PIN বড় করে দেখায়। ফোন থেকে PC চালানো যাবে;
+        PC থেকে ফোন চালানো বন্ধই থাকবে (আরাফাতের নির্দেশ)।"""
+        try:
+            if getattr(self, "remote_server", None) is None:
+                from remote.server import RemoteServer
+                self.remote_server = RemoteServer(
+                    assistant=self.assistant)
+                self.remote_server.start()
+            url = self.remote_server.url()
+            pin = self.remote_server.pairing_pin
+        except Exception as exc:
+            url, pin = "", ""
+            self._say_system(f"ফোন কানেক্ট চালু করা গেল না: {exc}")
+            return
+        self._say_system(
+            f"📱 ফোন কানেক্ট: ফোনের ব্রাউজারে খোলো {url} "
+            f"তারপর PIN দাও {pin} — তাহলেই ফোন থেকে PC চালাতে পারবে।")
+        try:
+            import tkinter as tk
+            win = tk.Toplevel(self.app)
+            win.title("📱 ফোন কানেক্ট করো")
+            win.configure(bg=self.BG)
+            win.geometry("520x380")
+            try:
+                _ico = BASE_DIR / "ayesha.ico"
+                if _ico.exists():
+                    win.iconbitmap(default=str(_ico))
+            except Exception:
+                pass
+            tk.Label(win, text="📱 ফোন কানেক্ট করো",
+                     font=("Segoe UI", 22, "bold"), bg=self.BG,
+                     fg=self.TEXT).pack(pady=(18, 6))
+            tk.Label(win, text="১) ফোন আর PC একই Wi-Fi-তে রাখো\n"
+                               "২) ফোনের ব্রাউজারে এই ঠিকানা খোলো:",
+                     font=("Segoe UI", 13), bg=self.BG, fg=self.MUTED,
+                     justify="left").pack(padx=24, anchor="w")
+            tk.Label(win, text=url, font=("Segoe UI", 17, "bold"),
+                     bg=self.SURFACE2, fg=self.CYAN, padx=14, pady=10
+                     ).pack(padx=24, pady=8, fill="x")
+            tk.Label(win, text="৩) তারপর এই PIN দাও:",
+                     font=("Segoe UI", 13), bg=self.BG, fg=self.MUTED
+                     ).pack(padx=24, anchor="w")
+            tk.Label(win, text=pin, font=("Segoe UI", 36, "bold"),
+                     bg=self.SURFACE2, fg="#F9A8D4", padx=14, pady=8
+                     ).pack(padx=24, pady=8, fill="x")
+            def _copy():
+                try:
+                    self.app.clipboard_clear()
+                    self.app.clipboard_append(url)
+                except Exception:
+                    pass
+            tk.Button(win, text="ঠিকানা কপি করো", bg=self.VIOLET_D,
+                      fg="white", relief="flat", padx=16, pady=8,
+                      command=_copy).pack(side="left", padx=(24, 8),
+                                          pady=12)
+            tk.Button(win, text="বন্ধ করো", bg=self.SURFACE2,
+                      fg=self.TEXT, relief="flat", padx=16, pady=8,
+                      command=win.destroy).pack(side="left", pady=12)
+            win.lift()
+            win.focus_force()
+        except Exception as exc:
+            logger.debug("connect dialog failed: %s", exc)
+
 
     def _send_text(self, text):
         self._append("তুমি", text)
@@ -494,7 +583,7 @@ class AyeshaApp:
                     self._ask_confirmation(payload)
         except queue.Empty:
             pass
-        self.app.after(120, self._poll_queue)
+        self.app.after(30, self._poll_queue)
 
     def _execute_reply_actions(self, result):
         for action in result.get("actions", []) or []:
@@ -576,7 +665,13 @@ class AyeshaApp:
             # সাধারণ লাইন আগেই তৈরি — বলার সময় দেরি নেই
             self.tts.prewarm([
                 "হ্যালো, আমি আয়েশা।", "শুনতেছি।", "আচ্ছা, করতেছি।",
-                "হয়ে গেছে।", "ঠিক আছে।"])
+                "হয়ে গেছে।", "ঠিক আছে।", "বলো, শুনতেছি",
+                "হুম, বলো?", "এই তো আমি, বলো",
+                "হ্যালো! আমি আয়েশা। বলো, আজ তোমার জন্য কী করতে পারি?",
+                "আমি ভালো আছি! তুমি কেমন আছো?",
+                "আমার নাম আয়েশা। আমি তোমার বাংলা পার্সোনাল অ্যাসিস্ট্যান্ট।",
+                "তোমাকেও ধন্যবাদ! আর কিছু লাগলে বলো।",
+                "গান বাজাচ্ছি।", "খুলছি।", "এক সেকেন্ড।"])
         except Exception as exc:
             logger.warning("TTS unavailable: %s", exc)
             self.tts = None

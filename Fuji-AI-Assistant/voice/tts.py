@@ -239,15 +239,13 @@ class TextToSpeech:
             return False
         from concurrent.futures import ThreadPoolExecutor
         played_any = False
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(self._synthesize_cached, chunks[0])
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            futures = [pool.submit(self._synthesize_cached, c)
+                       for c in chunks]
             for i, chunk in enumerate(chunks):
                 if generation != -1 and generation != self._generation:
                     return played_any  # stop() / barge-in
-                path = future.result()
-                if i + 1 < len(chunks):
-                    future = pool.submit(
-                        self._synthesize_cached, chunks[i + 1])
+                path = futures[i].result()
                 if path and self._play_file(path):
                     played_any = True
                 elif path is None:
@@ -265,14 +263,17 @@ class TextToSpeech:
         return False
 
     def prewarm(self, texts) -> None:
-        """সাধারণ লাইনগুলো আগেই cache করে রাখি — বলার সময়
-        সঙ্গে সঙ্গে বাজবে (যেমন শুভেচ্ছা/শুনতেছি)।"""
+        """সাধারণ লাইন আগেই cache — chunk ধরে (বলার সময় যে
+        ছোট অংশগুলো বাজবে ঠিক সেগুলোই), সমান্তরালে। আগে পুরো
+        লাইন cache হতো কিন্তু বলার সময় chunk হতো বলে cache
+        মিলত না, আবার তৈরি করতে হতো — সেটাই দেরি ছিল।"""
+        chunks = []
+        for text in texts or []:
+            chunks.extend(_split_chunks(_clean_for_speech(str(text))))
         def job():
-            for text in texts or []:
-                try:
-                    self._synthesize_cached(str(text).strip())
-                except Exception:
-                    pass
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                list(pool.map(self._synthesize_cached, chunks))
         threading.Thread(target=job, name="ayesha-tts-prewarm",
                          daemon=True).start()
 
@@ -280,9 +281,24 @@ class TextToSpeech:
         key = hashlib.sha256(
             f"{self.voice}|{self.pitch}|{self.rate}|{text}".encode()
         ).hexdigest()[:32]
-        cache_dir = os.path.join(tempfile.gettempdir(), "ayesha_tts_cache")
-        os.makedirs(cache_dir, exist_ok=True)
-        return os.path.join(cache_dir, key + ".mp3")
+        # স্থায়ী cache (Documents/Ayesha-Data) — PC বন্ধ/চালু
+        # হলেও তৈরি কণ্ঠ থাকে, প্রতিবার নতুন করে নামে না।
+        candidates = []
+        env_dir = os.environ.get("AYESHA_TTS_CACHE")
+        if env_dir:
+            candidates.append(env_dir)
+        candidates.append(os.path.join(
+            os.path.expanduser("~"), "Documents", "Ayesha-Data",
+            "tts_cache"))
+        candidates.append(os.path.join(
+            tempfile.gettempdir(), "ayesha_tts_cache"))
+        for cache_dir in candidates:
+            try:
+                os.makedirs(cache_dir, exist_ok=True)
+                return os.path.join(cache_dir, key + ".mp3")
+            except OSError:
+                continue
+        return os.path.join(tempfile.gettempdir(), key + ".mp3")
 
     # মেয়েলি কণ্ঠই সবসময়: প্রধান ব্যর্থ হলে অন্য মেয়েলি Edge
     # কণ্ঠ, তারপর Google বাংলা (মেয়েলি), শেষে offline।
@@ -311,7 +327,7 @@ class TextToSpeech:
                     text, voice,
                     rate=f"{rate:+d}%", pitch=f"{pitch:+d}Hz")
                 await asyncio.wait_for(communicate.save(path),
-                                       timeout=25)
+                                       timeout=7)
                 if os.path.getsize(path) > 200:
                     return
                 last_exc = RuntimeError("Edge-TTS empty audio")
@@ -339,7 +355,10 @@ class TextToSpeech:
             fh.write(data)
 
     def _synthesize_cached(self, text: str):
-        """MP3 path (cache-সহ); সব online ব্যর্থ হলে None।"""
+        """MP3 path (cache-সহ); সব online ব্যর্থ হলে None।
+        v2.7.4 hedged race: Edge মেয়েলি কণ্ঠ আগে শুরু, ০.৬
+        সেকেন্ডে না এলে Google বাংলা মেয়েলি কণ্ঠও সমান্তরালে
+        শুরু — যে আগে তৈরি, সেটাই সঙ্গে সঙ্গে বাজবে।"""
         text = _clean_for_speech(text)
         if not text:
             return None
@@ -349,23 +368,56 @@ class TextToSpeech:
                 return path
         except OSError:
             pass
-        tmp = path + f".{threading.get_ident()}.tmp"
-        for make in (lambda: asyncio.run(
-                         self._edge_synthesize(text, tmp)),
-                     lambda: self._synthesize_gtts(text, tmp)):
+        import queue as _queue
+        done: "_queue.Queue" = _queue.Queue()
+        stamp = f"{threading.get_ident()}.{int(time.time()*1000)}"
+
+        def run(name, make):
+            tmp = path + f".{stamp}.{name}.tmp"
             try:
-                make()
+                make(tmp)
                 if os.path.getsize(tmp) > 200:
-                    os.replace(tmp, path)
-                    return path
-                logger.warning("TTS produced an empty file")
+                    done.put(tmp)
+                    return
             except Exception as exc:
-                logger.warning("TTS synth failed (%s); next fallback",
-                               exc)
+                logger.warning("TTS %s failed (%s)", name, exc)
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
+            done.put(None)
+
+        threading.Thread(
+            target=run, daemon=True, name="ayesha-tts-edge",
+            args=("edge", lambda tmp: asyncio.run(
+                self._edge_synthesize(text, tmp)))).start()
+        finished = 0
+        hedged = False
+        while finished < (2 if hedged else 1):
+            try:
+                tmp = done.get(timeout=0.6 if not hedged else 8)
+            except Exception:
+                if not hedged:
+                    hedged = True
+                    threading.Thread(
+                        target=run, daemon=True, name="ayesha-tts-gtts",
+                        args=("gtts", lambda t: self._synthesize_gtts(
+                            text, t))).start()
+                    continue
+                break
+            finished += 1
+            if tmp:
+                try:
+                    os.replace(tmp, path)
+                    return path
+                except OSError:
+                    return tmp
+            if not hedged:
+                hedged = True
+                threading.Thread(
+                    target=run, daemon=True, name="ayesha-tts-gtts",
+                    args=("gtts", lambda t: self._synthesize_gtts(
+                        text, t))).start()
         return None
 
     def _play_file(self, path: str) -> bool:
@@ -591,7 +643,7 @@ def _clean_for_speech(text) -> str:
     return text.strip(" \t\r\n-–—")
 
 
-def _split_chunks(text: str, first_max: int = 70,
+def _split_chunks(text: str, first_max: int = 34,
                   max_len: int = 160) -> list:
     """বাক্য ধরে ভাগ; প্রথম অংশ ছোট যাতে কণ্ঠ তাড়াতাড়ি শুরু হয়।"""
     text = re.sub(r"\s+", " ", (text or "")).strip()
@@ -616,7 +668,7 @@ def _split_chunks(text: str, first_max: int = 70,
         first = chunks[0]
         cut = max(first.rfind(",", 0, first_max),
                   first.rfind(" ", 0, first_max))
-        if cut >= 15:
+        if cut >= 10:
             chunks = [first[:cut + 1].strip(),
                       first[cut + 1:].strip()] + chunks[1:]
     return [c for c in chunks if c]

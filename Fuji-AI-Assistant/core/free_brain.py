@@ -139,7 +139,7 @@ def web_search(query: str) -> str:
         resp = requests.get(
             "https://html.duckduckgo.com/html/?q=" + _up.quote(q),
             headers={"User-Agent": "Mozilla/5.0 AyeshaRemote"},
-            timeout=(5, 10))
+            timeout=(2, 4))
         for m in _re.finditer(r"result__snippet[^>]*>(.*?)</a>",
                               resp.text, _re.S):
             snip = _re.sub(r"<[^>]+>", "", m.group(1)).strip()
@@ -160,7 +160,7 @@ def web_search(query: str) -> str:
                             "format": "json", "srlimit": 3,
                             "srsearch": q},
                     headers={"User-Agent": "AyeshaRemote/2.4"},
-                    timeout=(5, 10))
+                    timeout=(2, 4))
                 for item in (resp.json().get("query", {})
                              .get("search", [])):
                     snip = _re.sub(r"<[^>]+>", "",
@@ -177,9 +177,9 @@ def web_search(query: str) -> str:
 def _openai_compat(url, model, user, headers=None):
     resp = requests.post(
         url, json={"model": model, "messages": _messages(user),
-                   "temperature": 0.45, "max_tokens": 320},
+                   "temperature": 0.45, "max_tokens": 200},
         headers={"User-Agent": "AyeshaRemote/1.7", **(headers or {})},
-        timeout=(8, 25))
+        timeout=(3, 9))
     resp.raise_for_status()
     data = resp.json()
     return data["choices"][0]["message"]["content"].strip()
@@ -199,7 +199,7 @@ def _gemini(user, key):
               "contents": contents,
               "generationConfig": {"temperature": 0.45,
                                    "maxOutputTokens": 500}},
-        headers={"x-goog-api-key": key}, timeout=(10, 45))
+        headers={"x-goog-api-key": key}, timeout=(3, 10))
     resp.raise_for_status()
     parts = resp.json()["candidates"][0]["content"]["parts"]
     return "".join(p.get("text", "") for p in parts).strip()
@@ -233,12 +233,27 @@ def free_chat(user: str):
         "https://text.pollinations.ai/openai", "openai-fast", user))
     attempts.append(lambda: _openai_compat(
         "https://api.llm7.io/v1/chat/completions", "default", user))
-    for fn in attempts:
+    # v2.7.4: সব মস্তিষ্ক একসাথে দৌড়ায় — আগে একটা ধীর/ব্যর্থ
+    # হলে তবেই পরেরটা শুরু হতো, তাই উত্তর অনেক দেরিতে আসত।
+    # এখন যে আগে আসল উত্তর দেবে সেটাই জিতবে।
+    import queue as _queue
+    import threading as _threading
+    results: "_queue.Queue" = _queue.Queue()
+
+    def _run(fn):
         try:
-            reply = fn()
+            results.put(fn())
         except Exception:
-            continue
-        if _is_real(reply, original):
+            results.put(None)
+
+    for fn in attempts:
+        _threading.Thread(target=_run, args=(fn,), daemon=True).start()
+    for _ in attempts:
+        try:
+            reply = results.get(timeout=12)
+        except Exception:
+            break
+        if reply and _is_real(reply, original):
             _history.append({"role": "user", "content": original})
             _history.append({"role": "assistant", "content": reply})
             del _history[:-24]

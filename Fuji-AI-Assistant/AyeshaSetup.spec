@@ -27,5 +27,5 @@ exe = EXE(
     strip=False,
     upx=True,
     console=True,   # Bengali progress messages must be visible
-    icon=None,
+    icon='ayesha.ico',
 )
