@@ -45,7 +45,8 @@ from typing import Callable, Optional
 logger = logging.getLogger("AYESHA_VOICE")
 
 __all__ = ["TextToSpeech", "tts", "_clean_for_speech",
-           "_naturalize_for_speech", "natural_pitch_rate"]
+           "_naturalize_for_speech", "natural_pitch_rate",
+           "emotion_prosody", "detect_emotion"]
 
 # v2.7.9 natural human speech (Muse-like): normal pace, natural
 # pauses and intonation, short natural sentences — never slow,
@@ -53,7 +54,53 @@ __all__ = ["TextToSpeech", "tts", "_clean_for_speech",
 # effective voice stays inside the human range below.
 NATURAL_PITCH_MIN, NATURAL_PITCH_MAX = -10, 16    # Hz offset
 NATURAL_RATE_MIN, NATURAL_RATE_MAX = 2, 12        # % faster than base
-NATURAL_PITCH, NATURAL_RATE = 6, 6                # default shade
+NATURAL_PITCH, NATURAL_RATE = 8, 3                # v2.8.0 মিষ্টি নরম
+
+# v2.8.0 অনুভূতি-ভরা কণ্ঠ: কথার ভাব বুঝে সুর বদলায়, যাতে
+# রোবটের মতো একঘেয়ে না শোনায়। (pitch Hz, rate %, volume %)
+_EMOTION_WORDS = {
+    "sad": ("মন খারাপ", "দুঃখ", "কষ্ট", "কান্না", "একা", "খারাপ লাগ",
+            "চিন্তা করো না", "আমি আছি", "পাশে আছি", "সান্ত্বনা"),
+    "love": ("ভালোবাস", "আদর", "মিষ্টি", "প্রিয়", "তোমাকে ছাড়া",
+             "খুব ভালো লাগে", "মিস কর"),
+    "happy": ("হিহি", "হাহা", "মজা", "দারুণ", "বাহ", "খুশি", "অভিনন্দন",
+              "হয়ে গেছে", "পারবে", "চলো"),
+    "excited": ("ওয়াও", "অসাধারণ", "সেরা", "জিত", "সারপ্রাইজ"),
+    "worried": ("সাবধান", "বিপদ", "ভয়", "সমস্যা", "হচ্ছে না", "ব্যর্থ"),
+    "sleepy": ("ঘুম", "ক্লান্ত", "রাত", "বিশ্রাম"),
+}
+_EMOTION_PROSODY = {
+    #            pitch  rate  volume   (relative, human range)
+    "sad":     (-3,    -2,   -8),    # নরম, ধীর, আস্তে
+    "love":    (+2,    -1,   -5),    # মিষ্টি, কোমল
+    "happy":   (+3,    +2,   +2),    # উজ্জ্বল, প্রাণবন্ত
+    "excited": (+5,    +4,   +5),
+    "worried": (-1,    +1,   -2),
+    "sleepy":  (-2,    -3,   -10),   # ঘুমঘুম নরম
+    "question": (+2,    0,    -3),
+    "neutral": (0,     0,    -4),    # সবসময় একটু নরম/মিষ্টি
+}
+
+
+def detect_emotion(text: str) -> str:
+    """কথার ভাব: sad/love/happy/excited/worried/sleepy/question/neutral."""
+    t = str(text or "")
+    for emotion, words in _EMOTION_WORDS.items():
+        if any(w in t for w in words):
+            return emotion
+    if t.rstrip().endswith(("?", "？")):
+        return "question"
+    if "!" in t:
+        return "happy"
+    return "neutral"
+
+
+def emotion_prosody(pitch, rate_percent, text: str):
+    """(pitch, rate, volume%) — অনুভূতি অনুযায়ী মিষ্টি সুর।"""
+    pitch, rate_percent = natural_pitch_rate(pitch, rate_percent)
+    dp, dr, vol = _EMOTION_PROSODY[detect_emotion(text)]
+    pitch, rate_percent = natural_pitch_rate(pitch + dp, rate_percent + dr)
+    return pitch, rate_percent, vol
 
 
 def natural_pitch_rate(pitch, rate_percent):
@@ -344,7 +391,7 @@ class TextToSpeech:
         # natural279: old cached clips were slow/broken shades —
         # never reuse them for the natural voice.
         key = hashlib.sha256(
-            f"natural279|{self.voice}|{self.pitch}|{self.rate}|{text}"
+            f"sweet280|{self.voice}|{self.pitch}|{self.rate}|{text}"
             .encode()
         ).hexdigest()[:32]
         # স্থায়ী cache (Documents/Ayesha-Data) — PC বন্ধ/চালু
@@ -382,18 +429,21 @@ class TextToSpeech:
         rate_pct = NATURAL_RATE
         if self.rate is not None:
             rate_pct = round((self.rate - 150) / 1.5)
-        pitch, rate_pct = natural_pitch_rate(self.pitch, rate_pct)
-        attempts = [(self.voice, pitch, rate_pct),
-                    (self.voice, NATURAL_PITCH, NATURAL_RATE)]
+        # v2.8.0: অনুভূতি বুঝে সুর — দুঃখে নরম ধীর, খুশিতে
+        # উজ্জ্বল, ভালোবাসায় কোমল। রোবটের মতো একঘেয়ে নয়।
+        pitch, rate_pct, vol_pct = emotion_prosody(
+            self.pitch, rate_pct, text)
+        attempts = [(self.voice, pitch, rate_pct, vol_pct),
+                    (self.voice, NATURAL_PITCH, NATURAL_RATE, -4)]
         for alt in self._FEMALE_FALLBACKS:
             if alt != self.voice:
-                attempts.append((alt, NATURAL_PITCH, NATURAL_RATE))
+                attempts.append((alt, NATURAL_PITCH, NATURAL_RATE, -4))
         last_exc = None
-        for voice, pitch, rate in attempts:
+        for voice, pitch, rate, vol in attempts:
             try:
                 communicate = edge_tts.Communicate(
-                    text, voice,
-                    rate=f"{rate:+d}%", pitch=f"{pitch:+d}Hz")
+                    text, voice, rate=f"{rate:+d}%",
+                    pitch=f"{pitch:+d}Hz", volume=f"{vol:+d}%")
                 await asyncio.wait_for(communicate.save(path),
                                        timeout=7)
                 if os.path.getsize(path) > 200:
@@ -691,6 +741,9 @@ def _naturalize_for_speech(text: str) -> str:
     text = text.replace("...", ", ").replace("…", ", ")
     text = re.sub(r"([।.!?])\1+", r"\1", text)
     text = re.sub(r"\s*,\s*", ", ", text)
+    # আদুরে ডাকে ছোট্ট বিরতি: "আরাফাত শোনো" -> "আরাফাত, শোনো"
+    text = re.sub(r"^(আরাফাত|আচ্ছা|শোনো|হুমম?|উফ|আহ্)(?=[^,।.!?])",
+                  r"\1,", text)
     text = re.sub(r"\s+", " ", text).strip()
     text = re.sub(r"\s+([।.!?,;:])", r"\1", text)
     text = text.strip(" \t\r\n-–—,;:")

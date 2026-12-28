@@ -32,6 +32,11 @@ class VoiceOption:
 # Female models first — the side panel shows every one of them as a
 # visible tappable row (● selected / ○ others), no dropdown hunting.
 VOICE_OPTIONS: List[VoiceOption] = [
+    VoiceOption("sweet_sensitive", "মিষ্টি নরম আয়েশা",
+                "bn-BD-NabanitaNeural",
+                pitch_hz=8, rate_percent=3, gender="female",
+                description_bn="মিষ্টি, নরম, অনুভূতি-ভরা কণ্ঠ — রোবটের মতো নয়, "
+                               "মন খারাপে নরম, খুশিতে উজ্জ্বল"),
     VoiceOption("natural_ayesha", "স্বাভাবিক আয়েশা",
                 "bn-BD-NabanitaNeural",
                 pitch_hz=6, rate_percent=6, gender="female",
@@ -93,10 +98,11 @@ VOICE_OPTIONS: List[VoiceOption] = [
                 description_bn="কলকাতার ছেলেলি কণ্ঠ"),
 ]
 
-DEFAULT_VOICE_KEY = "natural_ayesha"
+DEFAULT_VOICE_KEY = "sweet_sensitive"
 
 PREVIEW_LINE = ("হ্যালো আরাফাত, আমি আয়েশা। "
-                "এই কণ্ঠে আমার কথা কেমন শোনাচ্ছে, বলো তো?")
+                "তোমার পাশে থাকতে আমার খুব ভালো লাগে, জানো? "
+                "এই মিষ্টি কণ্ঠটা কেমন লাগছে, বলো তো?")
 
 
 def list_voices() -> List[VoiceOption]:
@@ -131,5 +137,6 @@ def is_voice_change_command(text: str) -> bool:
     return any(phrase in cleaned for phrase in (
         "ভয়েস বদলাও", "কণ্ঠ বদলাও", "voice বদলাও", "change voice",
         "অন্য কণ্ঠ", "কিউট ভয়েস", "cute voice",
-        "স্বাভাবিক ভয়েস", "মেয়েলি ভয়েস",
+        "স্বাভাবিক ভয়েস", "মেয়েলি ভয়েস", "মিষ্টি ভয়েস",
+        "নরম ভয়েস", "sweet voice",
     ))

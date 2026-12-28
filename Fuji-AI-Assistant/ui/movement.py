@@ -139,7 +139,7 @@ class Animation:
     def sample(self, now: float) -> Transform:
         elapsed = max(0.0, now - self.start)
         t = self.progress(now)
-        done = t >= 1.0 and self.kind not in ("sit", "sleep")
+        done = t >= 1.0 and self.kind not in ("sit", "sleep", "dangle", "peek")
         fn = getattr(self, f"_sample_{self.kind}", None)
         if fn is None:
             raise ValueError(f"unknown animation kind {self.kind!r}")
@@ -202,6 +202,51 @@ class Animation:
         e = ease_out(min(1.0, elapsed / 0.4))       # settle down, then still
         return Transform(dy=38 * e, scale_x=1.0 - 0.05 * e,
                          scale_y=1.0 - 0.08 * e, sprite="sit.png")
+
+    def _sample_dangle(self, elapsed, t):
+        # v2.8.0 Desktop Mate: বসে পা দোলানো (held pose, sit sprite,
+        # gentle alternating leg-swing sway; never finishes alone).
+        try:
+            from ui.desktop_mate import dangle_transform
+        except Exception:
+            try:
+                from desktop_mate import dangle_transform  # type: ignore
+            except Exception:
+                dangle_transform = lambda e: (3.0 * abs(__import__("math").sin(e * 3.45)),
+                                              2.6 * __import__("math").sin(e * 3.45), 1.0)
+        e = ease_out(min(1.0, elapsed / 0.4))
+        dy, angle, sy = dangle_transform(elapsed)
+        return Transform(dy=38 * e + dy, angle=angle * e,
+                         scale_x=1.0 - 0.05 * e, scale_y=(1.0 - 0.08 * e) * sy,
+                         sprite="sit.png")
+
+    def _sample_stretch(self, elapsed, t):
+        # আড়মোড়া: squash down, stretch tall with arms-up wave frame.
+        stretch = 1.0 + 0.13 * math.sin(math.pi * t)
+        return Transform(dy=-10 * math.sin(math.pi * t),
+                         angle=5 * math.sin(2 * math.pi * t),
+                         scale_x=2.0 - stretch, scale_y=stretch,
+                         sprite="wave2.png")
+
+    def _sample_peek(self, elapsed, t):
+        # উঁকি: lean in/out from an edge (held; dx set by caller side
+        # via lean sign: lean>0 peeks from left, lean<0 from right).
+        e = ease_out(min(1.0, elapsed / 0.45))
+        bob = 4 * math.sin(elapsed * 2 * math.pi * 0.5)
+        return Transform(dx=(26 * e + bob) * (1 if self.lean >= 0 else -1),
+                         angle=7 * e * (1 if self.lean >= 0 else -1),
+                         sprite="look_right.png" if self.lean >= 0
+                         else "look_left.png")
+
+    def _sample_climb(self, elapsed, t):
+        # দেয়াল/জানালার ধার বেয়ে ওঠা: walk frames, vertical tween.
+        x, y = tween_position(self.from_pos, self.to_pos, t)
+        moving = 0.0 < t < 1.0
+        sprite = f"walk{1 + int(elapsed * 6.0) % 4}.png" if moving else None
+        return Transform(x=x, y=y, sprite=sprite,
+                         angle=6 * math.sin(elapsed * 2 * math.pi * 1.5)
+                         if moving else 0.0,
+                         flip=self.lean < 0)
 
     def _sample_sleep(self, elapsed, t):
         e = ease_out(min(1.0, elapsed / 0.5))

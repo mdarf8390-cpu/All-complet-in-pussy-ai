@@ -1,5 +1,8 @@
 {
   "variant": "kimono",
   "size": 220,
-  "opacity": 1.0
+  "opacity": 1.0,
+  "x": 400,
+  "y": 598,
+  "desktop_mate": true
 }

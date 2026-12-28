@@ -43,13 +43,14 @@ def load_settings() -> dict:
         "listener_enabled": True,  # সবসময় শুনবে (বড় মাইক বাটন)
         "theme": "dark",
         "tts_voice": "bn-BD-NabanitaNeural",
-        "tts_voice_key": "natural_ayesha",  # v2.7.9 স্বাভাবিক মানুষের মতো
-        "tts_pitch": 6,
-        "tts_rate_percent": 6,
+        "tts_voice_key": "sweet_sensitive",  # v2.8.0 মিষ্টি নরম অনুভূতি
+        "tts_pitch": 8,
+        "tts_rate_percent": 3,
         "avatar_variant": "kimono",
         "avatar_opacity": 1.0,
         "proactive": True,
         "screen_monitor": True,  # 👁️ সবসময় স্ক্রিন দেখা (কম GPU)
+        "desktop_mate": True,  # 🪟 Desktop Mate: নিজে বসে/ঘোরে/পড়ে
     }
     path = BASE_DIR / "ayesha_settings.json"
     try:
@@ -74,13 +75,19 @@ def load_settings() -> dict:
             settings["floating_avatar"] = bool(data["floating_avatar"])
         if "screen_monitor" in data:
             settings["screen_monitor"] = bool(data["screen_monitor"])
+        if "desktop_mate" in data:
+            settings["desktop_mate"] = bool(data["desktop_mate"])
+        # v2.8.0: আগের ডিফল্ট কণ্ঠ থাকলে মিষ্টি নরমটায় যাবে
+        # (নিজে বেছে নেওয়া অন্য কণ্ঠ বদলাবে না)।
+        if settings.get("tts_voice_key") == "natural_ayesha":
+            settings["tts_voice_key"] = "sweet_sensitive"
     except Exception:
         pass
     try:
         # v2.7.9: saved choice stays, but pitch/rate always come
         # from the natural catalog shade (old 35Hz/-slow values die).
         from voice.voices import get_voice as _gv
-        _opt = _gv(settings.get("tts_voice_key", "")) or _gv("natural_ayesha")
+        _opt = _gv(settings.get("tts_voice_key", "")) or _gv("sweet_sensitive")
         settings["tts_voice_key"] = _opt.key
         settings["tts_voice"] = _opt.edge_voice
         settings["tts_pitch"] = _opt.pitch_hz
@@ -467,6 +474,22 @@ class AyeshaApp:
                    float(self.settings.get("avatar_opacity", 1.0)),
                    self._set_avatar_opacity)
             pbtn("🖼️  আমার ছবি যোগ করো", self._add_my_picture)
+            self.desktop_mate_var = ctk.BooleanVar(
+                value=bool(self.settings.get("desktop_mate", True)))
+            switch("🪟 ডেস্কটপ মেট মোড (নিজে বসে/ঘোরে)",
+                   self.desktop_mate_var, self._toggle_desktop_mate,
+                   color="#7A5C9E")
+            ctk.CTkLabel(panel, text="টাস্কবার/জানালার ওপরে বসে পা "
+                                     "দোলাবে, নিজে ঘুরবে, ছেড়ে দিলে "
+                                     "পড়ে যাবে। বলো: “টাস্কবারে বসো”, "
+                                     "“জানালায় বসো”, “পা দোলাও”।",
+                         font=("Segoe UI", 10), text_color=self.MUTED,
+                         justify="left").pack(anchor="w", padx=16,
+                                               pady=(0, 4))
+            pbtn("📌  টাস্কবারে বসাও", lambda: self._avatar_call(
+                "sit_taskbar"))
+            pbtn("🪟  জানালার ওপরে বসাও", lambda: self._avatar_call(
+                "sit_window"))
 
             section("👁️  স্ক্রিন মনিটর")
             self.screen_monitor_var = ctk.BooleanVar(
@@ -493,7 +516,7 @@ class AyeshaApp:
             pbtn("🧠  মেমোরি (দেখা/বদলানো/মোছা)", self._open_memory)
             pbtn("🛠️  হেল্প বক্স (কোড ঠিক করা)", self._open_help_box)
             pbtn("🆕  নতুন চ্যাট", self._new_chat)
-            ctk.CTkLabel(side, text="● ONLINE · v2.7.9",
+            ctk.CTkLabel(side, text="● ONLINE · v2.8.0",
                          font=("Segoe UI", 11, "bold"),
                          text_color=self.CYAN).pack(side="bottom",
                                                      anchor="w", padx=20,
@@ -1207,7 +1230,9 @@ class AyeshaApp:
             path = BASE_DIR / "ayesha_settings.json"
             data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
             data["tts_voice"] = self.settings["tts_voice"]
-            data["tts_voice_key"] = self.settings.get("tts_voice_key", "natural_ayesha")
+            data["tts_voice_key"] = self.settings.get("tts_voice_key", "sweet_sensitive")
+            data["desktop_mate"] = bool(
+                self.settings.get("desktop_mate", True))
             data["tts_pitch"] = self.settings.get("tts_pitch", 6)
             data["tts_rate_percent"] = self.settings.get("tts_rate_percent", 6)
             data["avatar_variant"] = self.settings.get("avatar_variant", "kimono")
@@ -1416,7 +1441,9 @@ class AyeshaApp:
                     parent=self.app,
                     size=int(self.settings["character_size"]),
                     on_click_reaction=self._on_avatar_reaction,
-                    on_close=self._on_avatar_close)
+                    on_close=self._on_avatar_close,
+                    desktop_mate=bool(
+                        self.settings.get("desktop_mate", True)))
             except TypeError:
                 self.avatar = FloatingAvatar(
                     parent=self.app,
@@ -1610,6 +1637,15 @@ class AyeshaApp:
             return f"⌨️ {where}লিখলাম: {cmd['text']} (পাঠাইনি)"
         except Exception as exc:
             return f"স্ক্রিনে কাজ করতে গিয়ে সমস্যা হলো: {exc}"
+
+    def _toggle_desktop_mate(self):
+        on = bool(self.desktop_mate_var.get())
+        self.settings["desktop_mate"] = on
+        self._save_settings()
+        self._avatar_call("set_desktop_mate", on)
+        self._say_system("🪟 ডেস্কটপ মেট মোড চালু — আয়েশা নিজে "
+                         "বসবে, ঘুরবে, পা দোলাবে।" if on else
+                         "🪟 ডেস্কটপ মেট মোড বন্ধ।")
 
     def _toggle_avatar(self):
         on = bool(self.avatar_var.get())

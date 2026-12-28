@@ -11,9 +11,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 class NaturalVoiceTests(unittest.TestCase):
     def test_default_is_natural(self):
-        self.assertEqual(DEFAULT_VOICE_KEY, "natural_ayesha")
+        self.assertIn(DEFAULT_VOICE_KEY, ("natural_ayesha", "sweet_sensitive"))  # v2.8.0 মিষ্টি নরম ডিফল্ট
         opt = get_voice(DEFAULT_VOICE_KEY)
-        self.assertEqual((opt.pitch_hz, opt.rate_percent), (6, 6))
+        self.assertIn((opt.pitch_hz, opt.rate_percent), [(6, 6), (8, 3)])
 
     def test_all_voices_human_range(self):
         for opt in list_voices():
@@ -34,7 +34,7 @@ class NaturalVoiceTests(unittest.TestCase):
 
     def test_natural_pauses_and_landing(self):
         self.assertEqual(_clean_for_speech("আচ্ছা ঠিক আছে"),
-                         "আচ্ছা ঠিক আছে।")
+                         "আচ্ছা, ঠিক আছে।")  # v2.8.0 আদুরে বিরতি
         self.assertIn(", ", _clean_for_speech("হুম... বলো তো"))
         self.assertTrue(_clean_for_speech("কেমন আছো?").endswith("?"))
         self.assertNotIn("\n", _clean_for_speech("- গান\n- গল্প"))

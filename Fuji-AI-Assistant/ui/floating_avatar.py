@@ -79,9 +79,11 @@ logger = logging.getLogger(__name__)
 try:
     from .click_classifier import ClickAction, ClickClassifier
     from .movement import Animation, Transform, named_position
+    from . import desktop_mate as _mate
 except ImportError:                                  # run as top-level module
     from click_classifier import ClickAction, ClickClassifier
     from movement import Animation, Transform, named_position
+    import desktop_mate as _mate  # type: ignore
 
 try:
     import tkinter as tk
@@ -371,7 +373,8 @@ class FloatingAvatar:
     def __init__(self, parent=None, size: int | None = None,
                  on_double_click=None, on_click_reaction=None,
                  on_close=None, variant: str | None = None,
-                 opacity: float | None = None):
+                 opacity: float | None = None,
+                 desktop_mate: bool | None = None):
         if tk is None:
             raise RuntimeError(
                 "FloatingAvatar needs tkinter, which is not available "
@@ -429,6 +432,21 @@ class FloatingAvatar:
         self._pil_cache: dict[str, object] = {}
         self._render_cache: dict[str, object] = {}
         self._last_geometry = None
+        # v2.8.0 Desktop Mate: নিজে নিজে ডেস্কটপে বসে/ঘোরে/পড়ে।
+        if desktop_mate is None:
+            desktop_mate = cfg.get("desktop_mate", True)
+        self._desktop_mate = bool(desktop_mate)
+        self._surface = None            # ledge she sits on
+        self._surfaces: list = []
+        self._surfaces_at = 0.0
+        self._fall = None
+        self._fall_last = 0.0
+        self._mate_next_at = time.monotonic() + 2.5
+        self._mate_until = 0.0
+        self._bubble = None
+        self._bubble_label = None
+        self._bubble_until = 0.0
+        self._hover_at = 0.0
 
         try:
             self.window = tk.Toplevel(parent) if parent is not None else tk.Tk()
@@ -466,8 +484,14 @@ class FloatingAvatar:
         win.bind("<Button-3>", self._popup_menu)
         win.bind("<Button-2>", self._popup_menu)   # macOS right-click
         win.bind("<Map>", self._on_map)   # taskbar restore -> frameless again
+        win.bind("<Enter>", self._on_hover)
+        win.bind("<Leave>", self._on_leave)
         win.protocol("WM_DELETE_WINDOW", self.destroy)
+        self._make_bubble()
         self._schedule_tick()
+        if self._desktop_mate:
+            # Desktop Mate-এর মতো টাস্কবারে বসে শুরু করবে।
+            win.after(900, lambda: self._dispatch(self._sit_taskbar_impl))
 
     # -- window setup -------------------------------------------------------
     def _apply_frameless(self, win=None) -> str:
@@ -568,11 +592,13 @@ class FloatingAvatar:
             return 500
         try:
             from core.performance import avatar_fps
-            active = (self._talking or self._anim is not None
-                      or self._shake_start is not None)
+            active = (self._talking or self._shake_start is not None
+                      or getattr(self, "_fall", None) is not None
+                      or (self._anim is not None and self._anim.kind
+                          not in ("dangle", "peek", "sit", "sleep")))
             return max(33, round(1000 / avatar_fps(idle=not active)))
         except Exception:
-            return 50 if (self._talking or self._anim is not None) else 125
+            return 50 if self._talking else 125
 
     def _schedule_tick(self) -> None:
         if not self._destroyed:
@@ -593,6 +619,10 @@ class FloatingAvatar:
         if self._minimized or not self._visible:
             self._schedule_tick()
             return
+        try:
+            self._mate_tick()
+        except Exception:
+            logger.debug("desktop mate tick failed", exc_info=True)
         try:
             frame = self._state.update()
             sprite = frame.sprite
@@ -719,6 +749,11 @@ class FloatingAvatar:
 
     def hide(self) -> None:
         def impl():
+            if getattr(self, "_bubble", None) is not None:
+                try:
+                    self._bubble.withdraw()
+                except Exception:
+                    pass
             self._visible = False
             self._minimized = False
             self._save_position()
@@ -1133,12 +1168,381 @@ class FloatingAvatar:
                             bob_hz=2.2, lean=4, on_done=on_done)
         self._dispatch(impl)
 
+
+    # -- Desktop Mate (v2.8.0) ---------------------------------------------
+    @property
+    def desktop_mate(self) -> bool:
+        return self._desktop_mate
+
+    def set_desktop_mate(self, on: bool) -> None:
+        def impl():
+            self._desktop_mate = bool(on)
+            self._save_config(desktop_mate=self._desktop_mate)
+            if self._desktop_mate:
+                self._mate_next_at = time.monotonic() + 0.5
+                self.show_bubble("ডেস্কটপ মেট মোড চালু! 🪟")
+            else:
+                self._fall = None
+                self._cancel_movement()
+                self.show_bubble("ঠিক আছে, চুপ করে থাকছি।")
+        self._dispatch(impl)
+
+    def _refresh_surfaces(self, force: bool = False) -> list:
+        now = time.monotonic()
+        if not force and now - self._surfaces_at < 5.0 and self._surfaces:
+            return self._surfaces
+        self._surfaces_at = now
+        sw = self.window.winfo_screenwidth()
+        sh = self.window.winfo_screenheight()
+        surfaces = _mate.screen_surfaces(sw, sh, _mate.work_area_bottom())
+        surfaces += _mate.window_surfaces(
+            _mate.enumerate_window_rects(), sw, sh)
+        self._surfaces = surfaces
+        return surfaces
+
+    def _sit_on(self, surface, x: int | None = None) -> None:
+        # GUI thread: walk/glide to the ledge, then sit & dangle.
+        if x is None:
+            x = self.window.winfo_x()
+        target = _mate.sit_position(surface, x, self._width, self._height)
+        self._surface = surface
+        def done():
+            self._start_animation(
+                Animation("dangle", time.monotonic()), emotion="happy")
+            self._mate_until = time.monotonic() + random.uniform(7, 14)
+            self._save_position()
+        self._move_impl(target, speed=520, bob_amplitude=5, bob_hz=2.0,
+                        lean=3, on_done=done)
+
+    def _sit_taskbar_impl(self) -> None:
+        if self._destroyed or self._minimized or not self._visible:
+            return
+        surfaces = self._refresh_surfaces(force=True)
+        taskbar = next((s for s in surfaces if s.kind == "taskbar"),
+                       surfaces[0])
+        self._sit_on(taskbar)
+
+    def sit_taskbar(self) -> None:
+        """টাস্কবারের ওপরে বসে পা দোলাবে।"""
+        self._dispatch(self._sit_taskbar_impl)
+
+    def sit_window(self) -> None:
+        """কোনো জানালার (window) ওপরে বসবে; না পেলে টাস্কবারে।"""
+        def impl():
+            surfaces = self._refresh_surfaces(force=True)
+            wins = [s for s in surfaces if s.kind == "window"]
+            if not wins:
+                self.show_bubble("কোনো জানালা পেলাম না, টাস্কবারেই বসি! 📌")
+                self._sit_taskbar_impl()
+                return
+            cx = self.window.winfo_x() + self._width // 2
+            best = min(wins, key=lambda s: abs((s.left + s.right) // 2 - cx)
+                       + abs(s.top - self.window.winfo_y()))
+            self.show_bubble(f"এই জানালাটায় বসছি! 🪟")
+            self._sit_on(best)
+        self._dispatch(impl)
+
+    def sit_edge(self) -> None:
+        self.sit_taskbar()
+
+    def dangle(self) -> None:
+        """যেখানে আছে সেখানেই বসে পা দোলাবে।"""
+        def impl():
+            self._start_animation(
+                Animation("dangle", time.monotonic()), emotion="happy")
+            self._mate_until = time.monotonic() + 18
+        self._dispatch(impl)
+
+    def wander(self) -> None:
+        """নিজে নিজে ডেস্কটপে ঘুরবে (Desktop Mate মোড চালু করে)।"""
+        def impl():
+            self._desktop_mate = True
+            self._save_config(desktop_mate=True)
+            self._cancel_movement()
+            self._mate_next_at = time.monotonic()
+            self.show_bubble("ঘুরতে বেরোলাম! 🚶")
+        self._dispatch(impl)
+
+    def follow_mouse(self) -> None:
+        """মাউস কার্সরের কাছে এসে বসবে।"""
+        def impl():
+            try:
+                mx = self.window.winfo_pointerx()
+            except Exception:
+                mx = self.window.winfo_x()
+            surfaces = self._refresh_surfaces()
+            feet = self.window.winfo_y() + self._height
+            surface = _mate.nearest_surface_below(
+                surfaces, mx - self._width // 2, self._width, feet) \
+                or next((s for s in surfaces if s.kind == "taskbar"), None)
+            if surface is not None:
+                self._sit_on(surface, x=mx - self._width // 2)
+        self._dispatch(impl)
+
+    def peek(self) -> None:
+        """স্ক্রিনের ধার থেকে উঁকি দেবে।"""
+        def impl():
+            sw = self.window.winfo_screenwidth()
+            cx = self.window.winfo_x() + self._width // 2
+            left = cx < sw // 2
+            target = (-self._width // 3 if left
+                      else sw - (2 * self._width) // 3,
+                      self.window.winfo_y())
+            def done():
+                self._start_animation(
+                    Animation("peek", time.monotonic(),
+                              lean=1 if left else -1), emotion="happy")
+                self._mate_until = time.monotonic() + random.uniform(4, 7)
+            self._move_impl(target, speed=560, bob_amplitude=4, bob_hz=2.2,
+                            lean=3, on_done=done)
+        self._dispatch(impl)
+
+    def stretch(self) -> None:
+        def impl():
+            self._start_animation(
+                Animation("stretch", time.monotonic(), duration=1.6),
+                emotion="happy")
+        self._dispatch(impl)
+
+    # -- speech bubble ------------------------------------------------------
+    def _make_bubble(self) -> None:
+        try:
+            bubble = tk.Toplevel(self.window)
+            bubble.overrideredirect(True)
+            try:
+                bubble.attributes("-topmost", True)
+            except Exception:
+                pass
+            label = tk.Label(bubble, text="", bg="#fff7ed", fg="#3b2f2f",
+                             font=("Segoe UI", 11), padx=10, pady=5,
+                             wraplength=240, justify="center",
+                             borderwidth=1, relief="solid")
+            label.pack()
+            bubble.withdraw()
+            self._bubble, self._bubble_label = bubble, label
+        except Exception:
+            self._bubble = self._bubble_label = None
+
+    def show_bubble(self, text: str, seconds: float = 3.2) -> None:
+        def impl():
+            if self._bubble is None or self._destroyed:
+                return
+            try:
+                self._bubble_label.configure(text=str(text))
+                self._bubble.deiconify()
+                self._bubble.lift()
+                self._bubble_until = time.monotonic() + seconds
+                self._place_bubble()
+            except Exception:
+                pass
+        self._dispatch(impl)
+
+    def _place_bubble(self) -> None:
+        if self._bubble is None:
+            return
+        try:
+            self._bubble.update_idletasks()
+            bw = self._bubble.winfo_reqwidth()
+            bh = self._bubble.winfo_reqheight()
+            sw = self.window.winfo_screenwidth()
+            x = self.window.winfo_x() + (self._width - bw) // 2
+            x = max(4, min(sw - bw - 4, x))
+            y = max(4, self.window.winfo_y() - bh - 6)
+            self._bubble.geometry(f"+{x}+{y}")
+        except Exception:
+            pass
+
+    def _on_hover(self, event=None) -> None:
+        now = time.monotonic()
+        if now - self._hover_at < 20 or self._talking:
+            return
+        self._hover_at = now
+        try:
+            self._state.set_emotion("happy")
+        except Exception:
+            pass
+        if self._desktop_mate and random.random() < 0.5:
+            self.show_bubble(random.choice(
+                ("হাই! 👋", "কী করছো? 😊", "আমাকে দেখছো? 💕")), 2.2)
+
+    def _on_leave(self, event=None) -> None:
+        if not self._talking and self.emotion == "neutral":
+            try:
+                self._state.set_emotion("neutral")
+            except Exception:
+                pass
+
+    # -- physics + autonomous life ------------------------------------------
+    def _drop_physics(self) -> None:
+        # GUI thread, after a drag ends: snap to edge, sit, or fall.
+        try:
+            self.window.update_idletasks()
+        except Exception:
+            pass
+        x, y = self.window.winfo_x(), self.window.winfo_y()
+        sw = self.window.winfo_screenwidth()
+        sh = self.window.winfo_screenheight()
+        sx, sy, edge = _mate.snap_to_edge(x, y, self._width, self._height,
+                                          sw, sh)
+        if edge in ("left", "right"):
+            self.window.geometry(f"+{sx}+{sy}")
+            self._surface = None
+            self._start_animation(
+                Animation("peek", time.monotonic(),
+                          lean=1 if edge == "left" else -1),
+                emotion="happy")
+            self._mate_until = time.monotonic() + random.uniform(4, 7)
+            self._save_position()
+            return
+        surfaces = self._refresh_surfaces(force=True)
+        feet = y + self._height - round(self._height * 0.16)
+        surface = _mate.nearest_surface_below(surfaces, x, self._width, feet)
+        if surface is None:
+            self._save_position()
+            return
+        target_x, target_y = _mate.sit_position(
+            surface, x, self._width, self._height)
+        self._surface = surface
+        if target_y - y <= 26:            # close enough: just sit
+            self.window.geometry(f"+{target_x}+{target_y}")
+            self._start_animation(
+                Animation("dangle", time.monotonic()), emotion="happy")
+            self._mate_until = time.monotonic() + random.uniform(7, 14)
+            self._save_position()
+            return
+        self.window.geometry(f"+{target_x}+{y}")
+        self._cancel_movement()
+        self._fall = _mate.Fall(y, target_y)
+        self._fall_last = time.monotonic()
+        try:
+            self._state.set_emotion("confused")
+        except Exception:
+            pass
+        self.show_bubble(random.choice(_mate.DROP_LINES), 1.6)
+
+    def _land(self) -> None:
+        self._fall = None
+        self._shake_start = time.monotonic()
+        try:
+            self._state.set_emotion("happy")
+        except Exception:
+            pass
+        self.show_bubble(random.choice(_mate.LAND_LINES), 2.4)
+        self._start_animation(
+            Animation("dangle", time.monotonic()), emotion="happy")
+        self._mate_until = time.monotonic() + random.uniform(7, 14)
+        self._save_position()
+
+    def _mate_tick(self) -> None:
+        now = time.monotonic()
+        if self._bubble is not None:
+            if now > self._bubble_until:
+                try:
+                    self._bubble.withdraw()
+                except Exception:
+                    pass
+                self._bubble_until = float("inf")
+            elif self._bubble_until != float("inf"):
+                self._place_bubble()
+        if not self._desktop_mate or self._dragging:
+            return
+        if self._fall is not None:
+            dt = now - self._fall_last
+            self._fall_last = now
+            y, done = self._fall.step(dt)
+            self.window.geometry(
+                f"+{self.window.winfo_x()}+{round(y)}")
+            if done:
+                self._land()
+            return
+        # জানালা সরে গেলে/বন্ধ হলে তার ওপর বসে থাকা যাবে না: পড়বে।
+        if self._surface is not None and self._surface.kind == "window" \
+                and self._anim is not None \
+                and self._anim.kind in ("dangle", "sit"):
+            surfaces = self._refresh_surfaces()
+            match = next((s for s in surfaces if s.kind == "window"
+                          and s.title == self._surface.title
+                          and abs(s.top - self._surface.top) <= 8), None)
+            if match is None:
+                self._surface = None
+                self._cancel_movement()
+                self._drop_physics()
+                return
+            self._surface = match
+        if self._talking:
+            return
+        # Held pose finished its time -> decide the next act.
+        if self._anim is not None and self._anim.kind in (
+                "dangle", "peek", "sit", "sleep") and now >= self._mate_until:
+            self._cancel_movement()
+            self._mate_next_at = now
+        if self._anim is not None or now < self._mate_next_at:
+            return
+        sitting = self._surface is not None
+        behaviour = _mate.plan_behaviour(sitting=sitting)
+        if behaviour.line:
+            self.show_bubble(behaviour.line, 3.0)
+        kind = behaviour.kind
+        if kind == "dangle" or not sitting:
+            if self._surface is not None:
+                self._start_animation(
+                    Animation("dangle", now), emotion="happy")
+                self._mate_until = now + behaviour.seconds
+            else:
+                self._sit_taskbar_impl()
+        elif kind == "stroll" and self._surface is not None:
+            target_x = _mate.stroll_target(
+                self._surface, self.window.winfo_x(), self._width)
+            _tx, target_y = _mate.sit_position(
+                self._surface, target_x, self._width, self._height)
+            def done():
+                self._start_animation(
+                    Animation("dangle", time.monotonic()), emotion="happy")
+                self._mate_until = time.monotonic() + random.uniform(6, 12)
+            self._move_impl((target_x, target_y), speed=150,
+                            bob_amplitude=4, bob_hz=1.8, lean=3,
+                            on_done=done)
+        elif kind == "wave":
+            self.wave(seconds=behaviour.seconds)
+            self._mate_next_at = now + behaviour.seconds + random.uniform(2, 6)
+        elif kind == "stretch":
+            self.stretch()
+            self._mate_next_at = now + behaviour.seconds + random.uniform(2, 6)
+        elif kind == "hop":
+            self.jump(height=55)
+            self._mate_next_at = now + behaviour.seconds + random.uniform(2, 6)
+        elif kind == "peek":
+            self.peek()
+        elif kind == "nap":
+            self._start_animation(
+                Animation("sleep", now), emotion="neutral")
+            self._mate_until = now + behaviour.seconds
+            self.show_bubble("একটু ঘুমাই… 💤", 2.6)
+        elif kind == "look":
+            try:
+                mx = self.window.winfo_pointerx()
+            except Exception:
+                mx = self.window.winfo_x()
+            sprite = _mate.look_sprite(
+                self.window.winfo_x() + self._width / 2, mx)
+            if sprite:
+                self._sprite_override = sprite
+                self._override_until = now + behaviour.seconds
+            self._mate_next_at = now + behaviour.seconds + random.uniform(1, 4)
+        else:
+            self._mate_next_at = now + behaviour.seconds
+
     def destroy(self) -> None:
         def impl():
             if self._destroyed:
                 return
             self._save_position()
             self._destroyed = True
+            if getattr(self, "_bubble", None) is not None:
+                try:
+                    self._bubble.destroy()
+                except Exception:
+                    pass
             for after_id in (self._after_id, self._click_after_id,
                              self._pain_after_id, self._close_after_id):
                 if after_id is not None:
@@ -1160,6 +1564,8 @@ class FloatingAvatar:
 
     # -- mouse interaction (GUI thread) ---------------------------------------
     def _press(self, event) -> None:
+        self._fall = None
+        self._mate_next_at = time.monotonic() + 6
         self._drag_offset = (event.x_root - self.window.winfo_x(),
                              event.y_root - self.window.winfo_y())
         self._press_pos = (event.x_root, event.y_root)
@@ -1182,7 +1588,10 @@ class FloatingAvatar:
     def _release(self, event) -> None:
         if self._dragging:
             self._dragging = False
-            self._save_position()
+            if self._desktop_mate:
+                self._drop_physics()      # ছেড়ে দিলে পড়ে/বসে যাবে
+            else:
+                self._save_position()
             return                        # drag: no pain reaction
         if time.monotonic() - self._press_time > _MAX_CLICK_SECONDS:
             return                        # long press = holding, not a click
@@ -1229,6 +1638,7 @@ class FloatingAvatar:
             self._goodbye_and_close()
 
     def _speak_line(self, text: str) -> None:
+        self.show_bubble(text)
         if self.on_click_reaction is not None:
             try:
                 self.on_click_reaction(text)
@@ -1370,6 +1780,19 @@ class FloatingAvatar:
         movement.add_command(label="থামো (Stop moving)",
                              command=self.stop_moving)
         menu.add_cascade(label="নড়াচড়া (Movement)", menu=movement)
+        mate = tk.Menu(menu, tearoff=0)
+        mate.add_command(
+            label=("✓ 🪟 ডেস্কটপ মেট মোড" if self._desktop_mate
+                   else "   🪟 ডেস্কটপ মেট মোড"),
+            command=lambda: self.set_desktop_mate(not self._desktop_mate))
+        mate.add_command(label="📌 টাস্কবারে বসো", command=self.sit_taskbar)
+        mate.add_command(label="🪟 জানালার ওপরে বসো", command=self.sit_window)
+        mate.add_command(label="🦶 পা দোলাও", command=self.dangle)
+        mate.add_command(label="🚶 নিজে নিজে ঘোরো", command=self.wander)
+        mate.add_command(label="🖱️ মাউসের কাছে এসো",
+                         command=self.follow_mouse)
+        mate.add_command(label="👀 উঁকি দাও", command=self.peek)
+        menu.add_cascade(label="ডেস্কটপ মেট (Desktop Mate)", menu=mate)
         emotions = tk.Menu(menu, tearoff=0)
         for name in EMOTIONS:
             emotions.add_command(
