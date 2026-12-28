@@ -38,11 +38,13 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.parse
+import urllib.request
 from typing import Callable, Optional
 
 logger = logging.getLogger("AYESHA_VOICE")
 
-__all__ = ["TextToSpeech", "tts"]
+__all__ = ["TextToSpeech", "tts", "_clean_for_speech"]
 
 DEFAULT_VOICE = "bn-BD-NabanitaNeural"
 
@@ -79,7 +81,9 @@ class TextToSpeech:
         With blocking=True, waits until this utterance finishes (or is
         stopped) and returns whether audio actually played.
         """
-        text = (text or "").strip()
+        # v2.7.3: emoji/symbol কণ্ঠে বলা হবে না (নামও নয়) —
+        # লেখা হুবহু, শুধু emoji বাদ। শুধু emoji হলে চুপ।
+        text = _clean_for_speech(text)
         if not text:
             return False
         done = threading.Event()
@@ -247,9 +251,10 @@ class TextToSpeech:
                 if path and self._play_file(path):
                     played_any = True
                 elif path is None:
-                    break  # Edge ব্যর্থ -> offline fallback নিচে
-            else:
-                return played_any
+                    break  # synthesize ব্যর্থ -> fallback নিচে
+                # path আছে কিন্তু বাজল না: পরের chunk চেষ্টা চলুক,
+                # শেষে একটাও না বাজলে নিচের fallback-এ যাবে
+                # (আগে এখানে return হয়ে চুপ করে থাকত)।
         if played_any:
             return True
         if self._speak_pyttsx3(text):
@@ -279,31 +284,89 @@ class TextToSpeech:
         os.makedirs(cache_dir, exist_ok=True)
         return os.path.join(cache_dir, key + ".mp3")
 
+    # মেয়েলি কণ্ঠই সবসময়: প্রধান ব্যর্থ হলে অন্য মেয়েলি Edge
+    # কণ্ঠ, তারপর Google বাংলা (মেয়েলি), শেষে offline।
+    _FEMALE_FALLBACKS = ("bn-BD-NabanitaNeural", "bn-IN-TanishaaNeural")
+
+    async def _edge_synthesize(self, text: str, path: str) -> None:
+        """Edge-TTS দিয়ে MP3 বানাই (v2.7.3-এ ফেরত আনা হলো —
+        এই মেথডটাই হারিয়ে গিয়েছিল বলে কণ্ঠ একদম বন্ধ ছিল)।"""
+        import edge_tts  # lazy: না থাকলে caller fallback নেবে
+        text = _clean_for_speech(text)
+        if not text:
+            raise ValueError("nothing to speak after emoji strip")
+        rate_pct = 0
+        if self.rate is not None:
+            rate_pct = max(-50, min(100,
+                                    round((self.rate - 150) / 1.5)))
+        attempts = [(self.voice, self.pitch or 0, rate_pct),
+                    (self.voice, 0, 0)]
+        for alt in self._FEMALE_FALLBACKS:
+            if alt != self.voice:
+                attempts.append((alt, 0, 0))
+        last_exc = None
+        for voice, pitch, rate in attempts:
+            try:
+                communicate = edge_tts.Communicate(
+                    text, voice,
+                    rate=f"{rate:+d}%", pitch=f"{pitch:+d}Hz")
+                await asyncio.wait_for(communicate.save(path),
+                                       timeout=25)
+                if os.path.getsize(path) > 200:
+                    return
+                last_exc = RuntimeError("Edge-TTS empty audio")
+            except Exception as exc:  # পরের মেয়েলি কণ্ঠ চেষ্টা
+                last_exc = exc
+                logger.warning("Edge-TTS %s failed (%s)", voice, exc)
+        raise RuntimeError(f"Edge-TTS failed: {last_exc}")
+
+    def _synthesize_gtts(self, text: str, path: str) -> None:
+        """Google Translate বাংলা TTS (মেয়েলি) — edge-tts প্যাকেজ
+        না থাকলেও শুধু stdlib দিয়েই চলে।"""
+        text = _clean_for_speech(text)[:190]
+        if not text:
+            raise ValueError("nothing to speak after emoji strip")
+        query = urllib.parse.urlencode(
+            {"ie": "UTF-8", "tl": "bn", "client": "tw-ob", "q": text})
+        request = urllib.request.Request(
+            "https://translate.google.com/translate_tts?" + query,
+            headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(request, timeout=20) as response:
+            data = response.read()
+        if len(data) <= 200:
+            raise RuntimeError("Google TTS empty audio")
+        with open(path, "wb") as fh:
+            fh.write(data)
+
     def _synthesize_cached(self, text: str):
-        """MP3 path (cache-সহ); Edge ব্যর্থ হলে None।"""
+        """MP3 path (cache-সহ); সব online ব্যর্থ হলে None।"""
+        text = _clean_for_speech(text)
         if not text:
             return None
         path = self._cache_path(text)
         try:
-            if os.path.getsize(path) > 0:
+            if os.path.getsize(path) > 200:
                 return path
         except OSError:
             pass
         tmp = path + f".{threading.get_ident()}.tmp"
-        try:
-            asyncio.run(self._edge_synthesize(text, tmp))
-            if os.path.getsize(tmp) == 0:
-                logger.warning("Edge-TTS produced an empty file")
-                return None
-            os.replace(tmp, path)
-            return path
-        except Exception as exc:
-            logger.warning("Edge-TTS failed (%s); trying offline voice", exc)
+        for make in (lambda: asyncio.run(
+                         self._edge_synthesize(text, tmp)),
+                     lambda: self._synthesize_gtts(text, tmp)):
+            try:
+                make()
+                if os.path.getsize(tmp) > 200:
+                    os.replace(tmp, path)
+                    return path
+                logger.warning("TTS produced an empty file")
+            except Exception as exc:
+                logger.warning("TTS synth failed (%s); next fallback",
+                               exc)
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
-            return None
+        return None
 
     def _play_file(self, path: str) -> bool:
         """Play an MP3 and wait for it; stop() can terminate the player."""
@@ -373,11 +436,24 @@ class TextToSpeech:
                 return False
             import ctypes
             buf = ctypes.create_unicode_buffer(64)
-            while self._mci_alias == alias:
+
+            def mode() -> str:
                 ctypes.windll.winmm.mciSendStringW(
                     f"status {alias} mode", buf, 64, None)
-                if buf.value.strip().lower() != "playing":
-                    break
+                return buf.value.strip().lower()
+
+            # সত্যিই বাজা শুরু হয়েছে কিনা যাচাই: আগে প্রথম
+            # check-এ "playing" না পেলেই সফল ধরে চুপ করে
+            # থাকত (কোনো শব্দ নেই, fallback-ও নেই)।
+            deadline = time.time() + 1.5
+            while self._mci_alias == alias and mode() != "playing":
+                if time.time() > deadline:
+                    logger.warning("MCI never started playing %s", path)
+                    return False
+                time.sleep(0.05)
+            if self._mci_alias != alias:
+                return True  # stop() / barge-in
+            while self._mci_alias == alias and mode() == "playing":
                 time.sleep(0.05)
             return True
         except Exception:
@@ -395,14 +471,17 @@ class TextToSpeech:
             if shutil.which("powershell"):
                 # MediaPlayer is waitable (unlike os.startfile) so
                 # on_done/stop() behave; sleep for the clip duration.
+                safe_path = path.replace("'", "''")
                 script = (
                     "Add-Type -AssemblyName PresentationCore;"
                     "$p = New-Object System.Windows.Media.MediaPlayer;"
-                    f"$p.Open([Uri]'{path}'); $p.Play();"
-                    "while (-not $p.NaturalDuration.HasTimeSpan) "
-                    "{ Start-Sleep -Milliseconds 100 };"
+                    f"$p.Open([Uri]'{safe_path}'); $p.Play();"
+                    "$n = 0;"
+                    "while (-not $p.NaturalDuration.HasTimeSpan -and "
+                    "$n -lt 50) { Start-Sleep -Milliseconds 100; $n++ };"
+                    "if ($p.NaturalDuration.HasTimeSpan) {"
                     "Start-Sleep -Seconds "
-                    "($p.NaturalDuration.TimeSpan.TotalSeconds + 0.3);"
+                    "($p.NaturalDuration.TimeSpan.TotalSeconds + 0.3) };"
                     "$p.Close()")
                 return ["powershell", "-NoProfile", "-Command", script]
             return None
@@ -417,12 +496,37 @@ class TextToSpeech:
 
     # pyttsx3 fallback ----------------------------------------------
     def _speak_pyttsx3(self, text: str) -> bool:
+        text = _clean_for_speech(text)
+        if not text:
+            return False
         try:
             import pyttsx3
         except ImportError:
             return False
         try:
             engine = pyttsx3.init()
+            # মেয়েলি/বাংলা কণ্ঠ বেছে নিই — default পুরুষ কণ্ঠ নয়।
+            try:
+                voices = engine.getProperty("voices") or []
+                def score(v) -> int:
+                    blob = f"{getattr(v, 'id', '')} " \
+                           f"{getattr(v, 'name', '')}".lower()
+                    s = 0
+                    for word in ("female", "zira", "hazel", "susan",
+                                 "heera", "kalpana", "bengali",
+                                 "bangla", "bn-", "bn_"):
+                        if word in blob:
+                            s += 2
+                    for word in ("male", "david", "mark", "george",
+                                 "ravi", "hemant"):
+                        if word in blob:
+                            s -= 3
+                    return s
+                best = max(voices, key=score, default=None)
+                if best is not None and score(best) > 0:
+                    engine.setProperty("voice", best.id)
+            except Exception:
+                pass
             if self.rate is not None:
                 engine.setProperty("rate", self.rate)
             if self.volume is not None:
@@ -457,6 +561,34 @@ class TextToSpeech:
                 "queued": self._queue.qsize(),
                 "edge_tts": has("edge_tts"), "pyttsx3": has("pyttsx3"),
                 "playsound": has("playsound")}
+
+
+_EMOJI_RE = re.compile(
+    "["
+    "\U0001F000-\U0001FAFF"   # emoji, pictographs, faces, flags parts
+    "\u2600-\u27BF"           # misc symbols + dingbats (☀ ♥ ✂ …)
+    "\u2300-\u23FF"           # ⌚ ⏰ ⏳ …
+    "\u2B00-\u2BFF"           # ⭐ ⬛ …
+    "\uFE00-\uFE0F"           # variation selectors
+    "\u200D"                  # zero-width joiner (emoji sequences)
+    "\u20E3"                  # keycap
+    "\U0001F3FB-\U0001F3FF"   # skin tones (already in range above)
+    "\u203C\u2049\u2122\u2139\u2194-\u21AA\u2934\u2935"
+    "\u3030\u303D\u3297\u3299"
+    "]+")
+_SHORTCODE_RE = re.compile(r":[a-z0-9_+\-]{2,32}:", re.IGNORECASE)
+
+
+def _clean_for_speech(text) -> str:
+    """কণ্ঠের জন্য লেখা হুবহু রাখি, শুধু emoji/symbol বাদ দিই —
+    যাতে "grinning face with smiling eyes"-এর মতো emoji-র নাম
+    কখনো উচ্চারণ না হয়। Markdown চিহ্নও বাদ।"""
+    text = _SHORTCODE_RE.sub(" ", str(text or ""))
+    text = _EMOJI_RE.sub(" ", text)
+    text = re.sub(r"[*_`#>~|]+", " ", text)
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"\s+([।.!?,;:])", r"\1", text)
+    return text.strip(" \t\r\n-–—")
 
 
 def _split_chunks(text: str, first_max: int = 70,

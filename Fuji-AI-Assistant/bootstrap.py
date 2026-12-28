@@ -150,7 +150,21 @@ def install_packages(python: Path, assume_yes: bool, with_optional: bool) -> boo
         say("  ঠিক আছে, ইনস্টল ছাড়াই এগোচ্ছি — কিছু ফিচার নাও চলতে পারে।")
         return False
     run([str(python), "-m", "pip", "install", "--upgrade", "pip"])
-    code = run([str(python), "-m", "pip", "install", *missing])
+    # v2.7.3: কণ্ঠের package আগে আলাদা করে — একটা (যেমন
+    # PyAudio) ব্যর্থ হলে পুরো দল আটকে গিয়ে মেয়েলি কণ্ঠই
+    # বন্ধ হয়ে যেত।
+    critical = [p for p in ("edge-tts", "pyttsx3", "requests")
+                if p in missing]
+    rest = [p for p in missing if p not in critical]
+    code = 0
+    for pkg in critical:
+        if run([str(python), "-m", "pip", "install", pkg]) != 0:
+            code = 1
+    if rest and run([str(python), "-m", "pip", "install", *rest]) != 0:
+        # দল ব্যর্থ হলে একটা একটা করে, যাতে বাকিগুলো অন্তত আসে
+        for pkg in rest:
+            if run([str(python), "-m", "pip", "install", pkg]) != 0:
+                code = 1
     if code != 0:
         say("  [সমস্যা] কিছু package ইনস্টল হয়নি। সাধারণ কারণ: ইন্টারনেট নেই,")
         say("  অথবা PyAudio-র wheel মেলেনি। PyAudio-র জন্য চেষ্টা করো:")
