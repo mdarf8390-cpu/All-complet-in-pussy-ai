@@ -2,7 +2,7 @@
 """PyInstaller spec for Ayesha — entry point is main.py (the only one).
 
 Build (Windows):  pyinstaller build_app.spec
-Output:           dist/Bangla_AI_Assistant.exe
+Output:           dist/Ayesha.exe
 Note: Ollama must still be installed separately on the target PC;
 the .exe does not bundle the LLM.
 """
@@ -44,7 +44,7 @@ exe = EXE(
     a.zipfiles,
     a.datas,
     [],
-    name='Bangla_AI_Assistant',
+    name='Ayesha',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

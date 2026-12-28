@@ -1,3 +1,9 @@
+=== Ayesha.exe (bat charai) ===
+PC-te ekbar build_setup.bat-e double click koro. Se nije PyInstaller namiye
+Ayesha.exe banabe ar Desktop-e Ayesha shortcut baniye debe.
+Tarpor theke Ayesha.exe / shortcut-e double click korlei cholbe, bat lagbe na.
+(Note: exe Windows-ei bane, tai prothombar build_setup chalate hobe.)
+
 ============================================================
 v2.7.2 — PC: গান সরাসরি বাজবে + কণ্ঠ লেখার সঙ্গে সঙ্গে
 ============================================================
