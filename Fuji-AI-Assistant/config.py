@@ -55,9 +55,11 @@ TTS_VOICE = os.environ.get("AYESHA_TTS_VOICE", "bn-BD-NabanitaNeural")
 VOICE_ENABLED = _env_bool("AYESHA_VOICE_ENABLED", True)
 VOICE_SPEED = int(os.environ.get("AYESHA_VOICE_SPEED", "150"))
 
-# Always-listening wake-word listener. OFF by default for privacy:
-# with the Google STT engine every heard sentence is sent to Google.
-LISTENER_ENABLED = _env_bool("AYESHA_LISTENER_ENABLED", False)
+# Always-listening listener. ON by default (Arafat wants Ayesha to
+# hear commands without pressing anything); turn off with the big mic
+# button / side-panel switch, or AYESHA_LISTENER_ENABLED=0.
+# Note: with the Google STT engine heard sentences go to Google.
+LISTENER_ENABLED = _env_bool("AYESHA_LISTENER_ENABLED", True)
 WAKE_WORDS = [
     w.strip()
     for w in os.environ.get(
