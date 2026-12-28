@@ -34,17 +34,26 @@ def enable_autostart() -> Dict:
         startup.mkdir(parents=True, exist_ok=True)
         project = Path(__file__).resolve().parent.parent
         bat = startup / "Ayesha.bat"
+        # v2.8.8: login -> watchdog launcher, so if she ever closes
+        # she comes back herself; app need not be opened by hand.
         bat.write_text(
             f'@echo off\r\ncd /d "{project}"\r\n'
-            f'if exist ".venv\\Scripts\\pythonw.exe" '
-            f'(".venv\\Scripts\\pythonw.exe" main.py) '
-            f'else (pythonw main.py)\r\n',
+            f'start "" /min "ayesha_always_on.bat"\r\n',
             encoding="utf-8")
         return {"ok": True,
                 "message": "হয়ে গেছে! কম্পিউটার চালু করে লগইন করলেই "
                            "আয়েশা নিজে থেকে আসবে।"}
     except Exception as exc:
         return {"ok": False, "message": f"অটো-স্টার্ট করা গেল না: {exc}"}
+
+
+def ensure_autostart() -> Dict:
+    """v2.8.8: called on every launch (default ON) so Ayesha always
+    auto-starts at Windows login and keeps listening even when the
+    app window is not open/in front. Idempotent; no-op off Windows."""
+    if not _is_windows():
+        return {"ok": False, "message": "অটো-স্টার্ট শুধু Windows-এ হয়।"}
+    return enable_autostart()
 
 
 def disable_autostart() -> Dict:

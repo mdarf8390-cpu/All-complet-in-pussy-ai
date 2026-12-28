@@ -53,6 +53,7 @@ def load_settings() -> dict:
         "desktop_mate": True,  # 🪟 Desktop Mate: নিজে বসে/ঘোরে/পড়ে
         "avatar_3d": False,  # v2.8.5 native floating avatar default; web 3D opt-in only
         "cinematic": True,  # v2.8.3 Stonic-স্টাইল সিনেমাটিক স্টেজ
+        "auto_start": True,  # v2.8.8 always auto-start at login
     }
     path = BASE_DIR / "ayesha_settings.json"
     try:
@@ -83,13 +84,16 @@ def load_settings() -> dict:
             settings["avatar_3d"] = bool(data["avatar_3d"])
         if "cinematic" in data:
             settings["cinematic"] = bool(data["cinematic"])
+        if "auto_start" in data:
+            settings["auto_start"] = bool(data["auto_start"])
         # v2.8.4 settings clean: old/messed settings reset once to
         # known-good defaults (mic+voice+avatar ON); his voice
         # choice, character and size are kept. Memory untouched.
-        if int(data.get("settings_version", 0) or 0) < 285:
+        if int(data.get("settings_version", 0) or 0) < 288:
             for key in ("listener_enabled", "voice_enabled",
                         "floating_avatar", "desktop_mate",
-                        "cinematic", "screen_monitor", "proactive"):
+                        "cinematic", "screen_monitor", "proactive",
+                        "auto_start"):
                 settings[key] = True
             # v2.8.5: avatar must float natively on the desktop,
             # never inside Chrome/a web window. Old avatar_3d=True
@@ -152,6 +156,16 @@ class AyeshaApp:
             start_background(on_done=lambda fixed: self.ui_queue.put(
                 ("system", "🔧 নিজে ঠিক করে নিয়েছি: "
                  + "; ".join(fixed))))
+        except Exception:
+            pass
+        try:
+            # v2.8.8: auto-start always (default ON) — Windows login
+            # হলেই নিজে উঠবে, অ্যাপ খুলে রাখতে হবে না, দূর থেকে
+            # ডাকলেও শুনবে। Explicitly off করলে তবেই বন্ধ।
+            if self.settings.get("auto_start", True):
+                from system.power_wake import ensure_autostart
+                threading.Thread(target=ensure_autostart, daemon=True,
+                                 name="ayesha-autostart").start()
         except Exception:
             pass
         try:
@@ -1293,7 +1307,7 @@ class AyeshaApp:
             path = BASE_DIR / "ayesha_settings.json"
             # v2.8.4: write ONLY clean known keys (old legacy junk
             # merged back in every save was part of the mess).
-            data = {"settings_version": 285}
+            data = {"settings_version": 288}
             data["tts_voice"] = self.settings["tts_voice"]
             data["tts_voice_key"] = self.settings.get("tts_voice_key", "sweet_sensitive")
             data["desktop_mate"] = bool(
@@ -1313,6 +1327,7 @@ class AyeshaApp:
             data["screen_monitor"] = bool(
                 self.settings.get("screen_monitor", True))
             data["cinematic"] = bool(self.settings.get("cinematic", True))
+            data["auto_start"] = bool(self.settings.get("auto_start", True))
             path.write_text(json.dumps(data, ensure_ascii=False, indent=4),
                             encoding="utf-8")
         except Exception as exc:

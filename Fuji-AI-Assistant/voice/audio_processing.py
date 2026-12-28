@@ -469,15 +469,15 @@ class VADConfig:
     """VAD tuning; defaults for a noisy room + PC mic (see module doc)."""
     sample_rate: int = SAMPLE_RATE
     frame_ms: float = 30.0
-    threshold_factor: float = 1.18  # v2.8.7: faint/far voice counts, smooth like Muse
-    min_rms: float = 0.0007  # v2.8.7: very faint voice still counts
+    threshold_factor: float = 1.12  # v2.8.8 far voice, adaptive floor still rejects room noise; was 1.18 v2.8.7: faint/far voice counts, smooth like Muse
+    min_rms: float = 0.00055  # v2.8.8 distance voice; was 0.0007 v2.8.7: very faint voice still counts
     hangover_ms: float = 400.0   # v2.8.7: smooth, word tails kept
     min_speech_ms: float = 90.0  # v2.8.7: soft short words kept
     end_silence_ms: float = 600.0  # v2.8.7 instant reply, mid-pause kept
     max_utterance_s: float = 20.0
     noise_ema_alpha: float = 0.05
     candidate_gap_ms: float = 600.0   # v2.8.2: soft speech dips tolerated
-    initial_noise_floor: float = 0.0008  # v2.8.7 auto-calibrates from room
+    initial_noise_floor: float = 0.0006  # v2.8.7 auto-calibrates from room
 
     @classmethod
     def from_env(cls) -> "VADConfig":

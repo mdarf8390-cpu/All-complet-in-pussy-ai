@@ -481,7 +481,7 @@ class SpeechToText:
         recognizer.dynamic_energy_threshold = True
         recognizer.pause_threshold = 0.7  # v2.8.6: instant turn end
         recognizer.phrase_threshold = 0.15  # v2.7.9: short words count
-        recognizer.energy_threshold = 35  # v2.8.7: faint voice, no shouting
+        recognizer.energy_threshold = 28  # v2.8.8 far/faint voice: faint voice, no shouting
         recognizer.dynamic_energy_ratio = 1.12
         recognizer.non_speaking_duration = 0.4  # v2.8.6
 
@@ -704,7 +704,7 @@ class SpeechToText:
             "condition_on_previous_text": False,
         }
         if vad_filter:
-            kwargs["vad_parameters"] = {"min_silence_duration_ms": 650, "threshold": 0.12, "speech_pad_ms": 500}  # v2.8.2 soft/far
+            kwargs["vad_parameters"] = {"min_silence_duration_ms": 650, "threshold": 0.10, "speech_pad_ms": 500}  # v2.8.2 soft/far
         return kwargs
 
     def _collect_whisper(self, segments) -> str:
