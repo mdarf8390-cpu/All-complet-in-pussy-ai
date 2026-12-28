@@ -12,7 +12,7 @@ if errorlevel 1 (
     echo.
     echo Ayesha hothat bondho hoye geche. Bhoy nei - setup abar chaliye
     echo nije theke thik kore nicchi, tarpor abar khulbe...
-    python bootstrap.py --with-optional
+    call setup_and_run.bat --no-launch
     ".venv\Scripts\python.exe" main.py
     if errorlevel 1 (
         echo.
