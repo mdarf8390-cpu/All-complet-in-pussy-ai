@@ -81,8 +81,13 @@ class InstantVoiceTest(unittest.TestCase):
         self.assertIn("icon='ayesha.ico'", spec)
         self.assertIn("remote/static", spec)
         bat = (ROOT / "build_setup.bat").read_text(encoding="utf-8")
-        self.assertIn("IconLocation", bat)
-        self.assertIn("Desktop", bat)
+        # v2.7.8: shortcut/icon logic moved to core.exe_builder
+        # (auto-build on first run); bat delegates to it.
+        self.assertIn("core.exe_builder", bat)
+        builder = (ROOT / "core" / "exe_builder.py").read_text(
+            encoding="utf-8")
+        self.assertIn("IconLocation", builder)
+        self.assertIn("Desktop", builder)
         main = (ROOT / "main.py").read_text(encoding="utf-8")
         self.assertIn("RemoteServer", main)  # phone controls PC kept
 

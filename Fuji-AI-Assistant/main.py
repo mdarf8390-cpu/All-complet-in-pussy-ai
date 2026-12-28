@@ -134,6 +134,21 @@ class AyeshaApp:
                            "emotion": "happy"})))
         except Exception:
             pass
+        try:
+            # v2.7.8: প্রথম চালুতেই পেছনে Ayesha.exe + Desktop
+            # শর্টকাট নিজে তৈরি হবে — build_setup.bat লাগবে না।
+            # অ্যাপ আটকায় না; তৈরি হলে চ্যাটে জানিয়ে দেবে।
+            from core.exe_builder import start_background as _exe_bg
+            _exe_bg(on_done=lambda r: self.ui_queue.put(
+                ("system",
+                 "✅ Ayesha.exe তৈরি হয়ে গেছে! Desktop-এ Ayesha "
+                 "শর্টকাটও আছে — এখন থেকে ওটায় ডাবল ক্লিক করলেই "
+                 "চলবে, bat লাগবে না।"
+                 if r.get("status") == "built" else
+                 "Ayesha.exe এবার বানানো যায়নি, চিন্তা নেই — "
+                 "অ্যাপ চলছে, পরে নিজে আবার চেষ্টা করব।")))
+        except Exception:
+            pass
         self.remote_server = None
         import os as _os
         if _os.environ.get("AYESHA_REMOTE", "1") == "1":

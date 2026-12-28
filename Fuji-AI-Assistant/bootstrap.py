@@ -270,7 +270,25 @@ def check_audio(python: Path) -> None:
 
 def launch(python: Path) -> int:
     say("")
+    # v2.7.8: তৈরি Ayesha.exe থাকলে সেটাই চালু করো (সাধারণ
+    # অ্যাপের মতো)। না থাকলে/পুরনো হলে source থেকে চালু হবে
+    # আর অ্যাপের পেছনে EXE + Desktop শর্টকাট নিজে তৈরি হবে —
+    # build_setup.bat আলাদা করে চালাতে হবে না।
+    exe = BASE_DIR / "Ayesha.exe"
+    try:
+        sys.path.insert(0, str(BASE_DIR))
+        from core.exe_builder import needs_build
+        exe_ready = IS_WINDOWS and exe.is_file() and not needs_build()
+    except Exception:
+        exe_ready = False
+    if exe_ready:
+        say("সব তৈরি! Ayesha.exe চালু হচ্ছে…")
+        log.info("launching Ayesha.exe")
+        return subprocess.call([str(exe)], cwd=BASE_DIR)
     say("সব তৈরি! Ayesha চালু হচ্ছে…")
+    if IS_WINDOWS:
+        say("প্রথমবার বলে পেছনে Ayesha.exe আর Desktop শর্টকাট "
+            "নিজে তৈরি হবে — কিছু চাপতে হবে না, একটু সময় লাগতে পারে।")
     log.info("launching main.py with %s", python)
     return subprocess.call([str(python), str(BASE_DIR / "main.py")], cwd=BASE_DIR)
 
@@ -316,7 +334,8 @@ def main(argv=None) -> int:
     say("")
     say(f"Setup শেষ। লগ ফাইল: {LOG_FILE}")
     if args.no_launch:
-        say("চালু করতে: run.bat  অথবা  python main.py")
+        say("চালু করতে: Desktop-এর Ayesha শর্টকাট / Ayesha.exe, "
+            "না থাকলে run.bat (প্রথম চালুতেই EXE নিজে তৈরি হবে)")
         return 0
     return launch(python)
 

@@ -2,6 +2,13 @@
 chcp 65001 >nul
 title Ayesha
 cd /d "%~dp0"
+rem v2.7.8: Ayesha.exe toiri thakle setai chalao - bat-er jhamela nai.
+rem Na thakle setup/source theke chalbe, ar prothom chalutei
+rem pechone Ayesha.exe + Desktop shortcut nije toiri hobe.
+if exist "%~dp0Ayesha.exe" (
+    start "" "%~dp0Ayesha.exe"
+    exit /b
+)
 if not exist ".venv\Scripts\python.exe" (
     echo Setup ekhono kora hoyni - nije thekei setup shuru korchi...
     call setup_and_run.bat
