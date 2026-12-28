@@ -89,7 +89,7 @@ def load_settings() -> dict:
         # v2.8.4 settings clean: old/messed settings reset once to
         # known-good defaults (mic+voice+avatar ON); his voice
         # choice, character and size are kept. Memory untouched.
-        if int(data.get("settings_version", 0) or 0) < 288:
+        if int(data.get("settings_version", 0) or 0) < 289:  # v2.8.9
             for key in ("listener_enabled", "voice_enabled",
                         "floating_avatar", "desktop_mate",
                         "cinematic", "screen_monitor", "proactive",
@@ -1105,7 +1105,7 @@ class AyeshaApp:
                     self._ask_confirmation(payload)
         except queue.Empty:
             pass
-        self.app.after(80, self._poll_queue)  # v2.7.6: কম CPU wakeup
+        self.app.after(40, self._poll_queue)  # v2.8.9 reply/voice sooner
 
     def _execute_reply_actions(self, result):
         for action in result.get("actions", []) or []:
@@ -1307,7 +1307,7 @@ class AyeshaApp:
             path = BASE_DIR / "ayesha_settings.json"
             # v2.8.4: write ONLY clean known keys (old legacy junk
             # merged back in every save was part of the mess).
-            data = {"settings_version": 288}
+            data = {"settings_version": 289}  # v2.8.9
             data["tts_voice"] = self.settings["tts_voice"]
             data["tts_voice_key"] = self.settings.get("tts_voice_key", "sweet_sensitive")
             data["desktop_mate"] = bool(

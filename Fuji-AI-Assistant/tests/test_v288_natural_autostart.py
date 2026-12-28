@@ -6,7 +6,7 @@ class V288(unittest.TestCase):
         main = (ROOT/"main.py").read_text(encoding="utf-8")
         self.assertIn('"auto_start": True', main)
         self.assertIn("ensure_autostart", main)
-        self.assertIn('"settings_version": 288', main)
+        self.assertIn('"settings_version": 289', main)  # v2.8.9
         pw = (ROOT/"system/power_wake.py").read_text(encoding="utf-8")
         self.assertIn("def ensure_autostart", pw)
         self.assertIn("ayesha_always_on.bat", pw)

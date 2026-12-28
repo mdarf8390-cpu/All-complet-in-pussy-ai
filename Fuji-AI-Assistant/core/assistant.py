@@ -399,6 +399,7 @@ class AyeshaAssistant:
             text = normalize_mixed(text) or text
         except Exception as exc:
             logger.debug("mixed-language layer skipped: %s", exc)
+        heard_as = ""
         # Robust understanding: correct likely STT mishearings first.
         try:
             from core.understanding import LOW_CONFIDENCE, REPEAT_REQUEST, understand
@@ -412,6 +413,8 @@ class AyeshaAssistant:
             # v2.4: কম আত্মবিশ্বাসেও "আবার বলো" নয় — ঠিক করা
             # সবচেয়ে সম্ভাব্য অর্থ ধরেই এগিয়ে যাই (বিপজ্জনক কাজে
             # নিশ্চিতকরণের গেট আগের মতোই আছে)।
+            if understood.corrections and understood.corrected != text:
+                heard_as = text  # v2.8.9 brain gets heard vs meant
             text = understood.corrected or text
         except Exception as exc:
             logger.debug("understanding layer skipped: %s", exc)
@@ -477,22 +480,38 @@ class AyeshaAssistant:
         if decision.intent == "chat":
             emotion = "thinking"
             if on_reply_sentence is not None:
-                # v2.7.5: speak/show each sentence as it lands
-                # instead of waiting for the whole reply (the old
-                # ask_text join was 1-2s of the perceived delay).
-                # v2.8.7: ONE part, calmly — the whole answer is
-                # emitted/spoken once, never split into pieces
-                # (part-by-part sounded broken and late). Brain
-                # stream is already a fast race, answers are short.
-                parts = [s for s in self.brain.ask_stream(text) if s]
+                # v2.8.9: FIRST sentence goes to voice the moment
+                # it lands (TTS synthesis of a short first clip is
+                # much faster than the whole answer — voice no
+                # longer trails the text). The rest is joined and
+                # spoken as ONE calm part right behind it, and
+                # TTS prefetches it while sentence 1 plays, so it
+                # does not sound broken/stepwise (v2.8.7 concern).
+                parts = []
+                rest = []
+                for sentence in self.brain.ask_stream(
+                        text, heard_as=heard_as):
+                    sentence = (sentence or "").strip()
+                    if not sentence:
+                        continue
+                    parts.append(sentence)
+                    if len(parts) == 1:
+                        try:
+                            on_reply_sentence(sentence)
+                        except Exception:
+                            pass
+                    else:
+                        rest.append(sentence)
                 reply = " ".join(parts).strip()
-                if reply:
+                if rest:
                     try:
-                        on_reply_sentence(reply)
+                        on_reply_sentence(" ".join(rest))
                     except Exception:
                         pass
             else:
-                reply = self.brain.ask_text(text)
+                reply = " ".join(
+                    self.brain.ask_stream(text, heard_as=heard_as)
+                ).strip()
             emotion = "happy"
         elif decision.intent == "dangerous":
             # Never execute; ask first, and even then the engine blocks
@@ -524,15 +543,25 @@ class AyeshaAssistant:
         }
 
     def _remember(self, user_text: str, reply: str) -> None:
-        try:
-            self.memory.add_conversation("user", user_text)
-            self.memory.add_conversation("assistant", reply)
-        except Exception as exc:
-            logger.debug("Memory save failed: %s", exc)
-        try:
-            self.long_memory.auto_capture(user_text, reply)
-        except Exception as exc:
-            logger.debug("auto-capture skipped: %s", exc)
+        # v2.8.9: memory/DB writes in background (ordered by a
+        # lock) — the reply/voice never waits on disk again.
+        import threading as _threading
+        lock = getattr(self, "_remember_lock", None)
+        if lock is None:
+            lock = self._remember_lock = _threading.Lock()
+        def _save():
+            with lock:
+                try:
+                    self.memory.add_conversation("user", user_text)
+                    self.memory.add_conversation("assistant", reply)
+                except Exception as exc:
+                    logger.debug("Memory save failed: %s", exc)
+                try:
+                    self.long_memory.auto_capture(user_text, reply)
+                except Exception as exc:
+                    logger.debug("auto-capture skipped: %s", exc)
+        _threading.Thread(target=_save, daemon=True,
+                          name="ayesha-remember").start()
 
     def status(self) -> Dict[str, Any]:
         status: Dict[str, Any] = {"assistant": "Ayesha", "ready": True}

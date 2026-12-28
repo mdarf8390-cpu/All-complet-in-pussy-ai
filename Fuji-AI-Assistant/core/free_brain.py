@@ -119,7 +119,7 @@ def _messages(user: str):
     now = datetime.datetime.now().strftime("%A, %d %B %Y, %I:%M %p")
     msgs = [{"role": "system",
              "content": SYSTEM + f" এখন সময়: {now} (ঢাকা)।"}]
-    msgs += _history[-10:]  # v2.7.5: smaller prompt = faster first reply
+    msgs += _history[-6:]  # v2.8.9: smaller prompt = faster first reply
     msgs.append({"role": "user", "content": user})
     return msgs
 
@@ -131,13 +131,13 @@ _SEARCH_HINTS = ("সার্চ করো", "খুঁজে দেখো", "�
 
 
 def _needs_search(text: str) -> bool:
+    """v2.8.9: only explicit/current-info asks search the web.
+    Before, almost every 5+ word question blocked on a web
+    search (seconds) BEFORE any brain even started — that was
+    a big part of the late reply. Normal questions go straight
+    to the racing brains, answer starts at once."""
     t = text.lower()
-    if any(h in t for h in _SEARCH_HINTS):
-        return True
-    return (any(w in t for w in ("কী", "কি ", "কে ", "কবে", "কোথায়"))
-            and len(t.split()) >= 5
-            and not any(w in t for w in ("মন", "গল্প", "কেমন আছো",
-                                         "কী করছো", "তোমার", "আমার নাম")))
+    return any(h in t for h in _SEARCH_HINTS)
 
 
 def web_search(query: str) -> str:
@@ -191,9 +191,9 @@ def web_search(query: str) -> str:
 def _openai_compat(url, model, user, headers=None):
     resp = requests.post(
         url, json={"model": model, "messages": _messages(user),
-                   "temperature": 0.45, "max_tokens": 120},
+                   "temperature": 0.45, "max_tokens": 90},  # v2.8.9
         headers={"User-Agent": "AyeshaRemote/1.7", **(headers or {})},
-        timeout=(2, 7))
+        timeout=(2, 5))  # v2.8.9
     resp.raise_for_status()
     data = resp.json()
     return data["choices"][0]["message"]["content"].strip()
@@ -212,14 +212,14 @@ def _gemini(user, key):
         json={"systemInstruction": {"parts": [{"text": SYSTEM}]},
               "contents": contents,
               "generationConfig": {"temperature": 0.45,
-                                   "maxOutputTokens": 500}},
-        headers={"x-goog-api-key": key}, timeout=(3, 10))
+                                   "maxOutputTokens": 220}},  # v2.8.9
+        headers={"x-goog-api-key": key}, timeout=(2, 6))  # v2.8.9
     resp.raise_for_status()
     parts = resp.json()["candidates"][0]["content"]["parts"]
     return "".join(p.get("text", "") for p in parts).strip()
 
 
-def free_chat(user: str):
+def free_chat(user: str, heard_as: str = ""):
     """Real AI reply or None. Remembers conversation context."""
     user = (user or "").strip()
     if not user or requests is None:
@@ -231,7 +231,14 @@ def free_chat(user: str):
     except Exception:
         pass
     original = user
-    search_ctx = web_search(user) if _needs_search(user) else ""
+    if heard_as and heard_as.strip() and heard_as.strip() != user:
+        # v2.8.9: tell the brain what the mic heard vs the
+        # repaired meaning, so it answers the intent (like
+        # Muse does) instead of the garbled words.
+        user = (f"[ভয়েসে শোনা গেছে: {heard_as.strip()} — সম্ভাব্য "
+                f"অর্থ: {user}] প্রসঙ্গ ধরে সরাসরি উত্তর দাও, "
+                "আবার বলতে বলবে না।")
+    search_ctx = web_search(original) if _needs_search(original) else ""
     if search_ctx:
         user = (user + "\n\n[ওয়েব সার্চের ফল — গুছিয়ে উত্তর দাও]\n"
                 + search_ctx)
@@ -268,21 +275,34 @@ def free_chat(user: str):
 
     for fn in attempts:
         _threading.Thread(target=_run, args=(fn,), daemon=True).start()
+    # v2.8.9: ONE total deadline (was up to 12 s per attempt);
+    # a slow free brain can no longer hold the reply hostage —
+    # Ollama/local fallback takes over instead of silence.
+    import time as _time
+    deadline = _time.monotonic() + float(
+        os.environ.get("AYESHA_FREE_BRAIN_DEADLINE", "6"))
     for _ in attempts:
+        remaining = deadline - _time.monotonic()
+        if remaining <= 0:
+            break
         try:
-            reply = results.get(timeout=12)
+            reply = results.get(timeout=remaining)
         except Exception:
             break
         if reply and _is_real(reply, original):
             _history.append({"role": "user", "content": original})
             _history.append({"role": "assistant", "content": reply})
             del _history[:-24]
-            try:
-                _history_path().write_text(
-                    json.dumps(_history, ensure_ascii=False),
-                    encoding="utf-8")
-            except Exception:
-                pass
+            # v2.8.9: disk write in background — voice must not
+            # wait for a history file.
+            def _save(snapshot=list(_history)):
+                try:
+                    _history_path().write_text(
+                        json.dumps(snapshot, ensure_ascii=False),
+                        encoding="utf-8")
+                except Exception:
+                    pass
+            _threading.Thread(target=_save, daemon=True).start()
             return concise(original, reply)
     if search_ctx:
         # মস্তিষ্ক না পারলেও সার্চের ফল গুছিয়ে বলি

@@ -416,12 +416,50 @@ class SpeechToText:
                 "pip install SpeechRecognition PyAudio")
         return sr
 
+    @staticmethod
+    def _google_alternatives(raw):
+        """[(transcript, google_confidence_or_None)] from show_all."""
+        out = []
+        if isinstance(raw, dict):
+            for alt in raw.get("alternative") or []:
+                text = (alt.get("transcript") or "").strip()
+                if text:
+                    conf = alt.get("confidence")
+                    out.append((text, float(conf) if conf is not None
+                                else None))
+        elif isinstance(raw, str) and raw.strip():
+            out.append((raw.strip(), None))
+        return out
+
+    @classmethod
+    def _best_alternative(cls, alternatives):
+        """v2.8.9: pick what he most likely SAID, not Google's
+        first guess — score every alternative by known Bangla/
+        command vocabulary (core.understanding.score_transcript)
+        plus Google's own confidence. Returns (text, score)."""
+        if not alternatives:
+            return "", 0.0
+        try:
+            from core.understanding import score_transcript
+        except Exception:
+            score_transcript = lambda t: 1.0  # noqa: E731
+        scored = []
+        for text, conf in alternatives:
+            score = score_transcript(text)
+            if conf is not None:
+                score += 0.3 * conf
+            scored.append((score, text, conf))
+        scored.sort(reverse=True)
+        return scored[0][1], scored[0][0]
+
     def _recognize_google(self, recognizer, audio) -> str:
-        """v2.8.4: bn-BD and bn-IN race in PARALLEL, first real
-        transcript wins. The old serial bn-BD -> bn-IN -> en-US
-        chain (x retries) took many seconds and heard poorly.
-        en-US runs only if both Bangla models hear nothing
-        (mixed Bangla+English commands)."""
+        """bn-BD and bn-IN race in PARALLEL (v2.8.4); v2.8.9:
+        every alternative from both models is scored and the
+        most believable transcript wins. A clearly-good first
+        result returns at once (no wait); a doubtful one gets
+        only a 0.35 s grace for the other model — understanding
+        up, reply still immediate. en-US only if Bangla hears
+        nothing (mixed Bangla+English)."""
         sr = self._sr()
         langs = [self.language]
         if self.language.lower().startswith("bn") \
@@ -430,37 +468,60 @@ class SpeechToText:
 
         def one(lang):
             try:
-                return recognizer.recognize_google(audio, language=lang)
+                raw = recognizer.recognize_google(
+                    audio, language=lang, show_all=True)
+            except TypeError:  # very old SpeechRecognition
+                raw = recognizer.recognize_google(audio, language=lang)
             except sr.UnknownValueError:
-                return ""
+                return []
+            return self._google_alternatives(raw)
         if len(langs) == 1:
             try:
-                return one(langs[0])
+                text, _score = self._best_alternative(one(langs[0]))
+                return text
             except sr.RequestError as exc:
                 raise self._google_request_error(exc)
-        from concurrent.futures import ThreadPoolExecutor, as_completed
+        from concurrent.futures import (ThreadPoolExecutor, TimeoutError
+                                        as FuturesTimeout, wait)
         errors = []
-        # v2.8.6: a `with` block here waited for the SLOWER model
-        # even after the first transcript arrived — that was the
-        # long pause after he finished speaking. First wins, the
-        # loser is abandoned, reply starts immediately.
         pool = ThreadPoolExecutor(max_workers=2)
         try:
             futures = [pool.submit(one, lang) for lang in langs]
-            for fut in as_completed(futures):
-                try:
-                    text = (fut.result() or "").strip()
-                except sr.RequestError as exc:
-                    errors.append(exc)
-                    continue
-                if text:
-                    return text
+            pending = set(futures)
+            best_text, best_score = "", 0.0
+            deadline = None
+            while pending:
+                timeout = None
+                if deadline is not None:
+                    timeout = max(0.0, deadline - time.monotonic())
+                    if timeout <= 0:
+                        break
+                done, pending = wait(pending, timeout=timeout)
+                if not done:
+                    break
+                for fut in done:
+                    try:
+                        alternatives = fut.result() or []
+                    except sr.RequestError as exc:
+                        errors.append(exc)
+                        continue
+                    text, score = self._best_alternative(alternatives)
+                    if text and score > best_score:
+                        best_text, best_score = text, score
+                if best_text and best_score >= 1.15:
+                    return best_text  # clear hearing: no waiting
+                if best_text and deadline is None and pending:
+                    # doubtful: brief grace for the other model only
+                    deadline = time.monotonic() + 0.35
+            if best_text:
+                return best_text
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
         if errors and len(errors) == len(langs):
             raise self._google_request_error(errors[0])
         try:
-            return one("en-US")
+            text, _score = self._best_alternative(one("en-US"))
+            return text
         except sr.RequestError as exc:
             raise self._google_request_error(exc)
 

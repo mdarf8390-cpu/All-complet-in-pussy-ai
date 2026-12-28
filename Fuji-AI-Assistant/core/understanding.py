@@ -60,6 +60,23 @@ MISHEARINGS = {
     "আমার নাম": ["আমার নামটা", "amar nam"],
     "শুনতেছো": ["শুনতেছ", "শুনছো", "shuntecho"],
     "বুঝছো": ["বুঝছ", "বুঝেছো", "bujcho"],
+    # v2.8.9 everyday speech Arafat actually uses — misheard forms
+    # must land on the intended meaning, never a different command.
+    "শুনতে পাচ্ছো": ["শুনতে পাইতেছো", "শুনতে পাইতেছ", "শুনতে পাচ্ছ",
+                      "শুনতে পারছো", "শুনতে পারতেছো"],
+    "বুঝতে পারছো": ["বুঝতে পারতেছো", "বুঝতে পারতেছ", "বুঝতে পাচ্ছো",
+                      "বুঝতে পারছ"],
+    "ভালো লাগছে না": ["ভাল লাগতেছে না", "ভালো লাগতেছে না",
+                         "ভাল লাগছে না", "ভালো লাগে না"],
+    "মন খারাপ": ["মন কারাপ", "মন খারাব", "মনটা খারাপ"],
+    "গান বাজাও": ["গান বাজা", "গান বাজিয়ে দাও", "গান চালা"],
+    "কথা শোনো": ["কথা শুনো", "কথা শুন"],
+    "দেরি করে": ["দেরি কইরা", "দেরি কইরে"],
+    "ঠিক মতো": ["ঠিকমতো", "ঠিক মত", "ঠিকমত"],
+    "রিপ্লাই": ["রিপ্লে", "রিপলাই", "reply"],
+    "উত্তর দাও": ["উত্তর দেও", "জবাব দাও"],
+    "কী করছো": ["কি করছো", "কী করতেছো", "কি করতেছ"],
+    "আজকে কী বার": ["আজকে কি বার", "আজ কি বার", "আজকে কিবার"],
 }
 
 # Intent keywords the reasoning engine understands.
@@ -89,6 +106,27 @@ INTENT_KEYWORDS = [
 ]
 
 _FILLERS = ("হুম", "আচ্ছা", "আচ্ছা শোনো", "শোনো", "এই", "ওই", "মানে", "ইয়ে")
+
+# v2.8.9: everyday words that are already correct — fuzzy matching
+# must never mangle them into a command word (করে -> করো,
+# ক্রোমে -> ক্রোম, দেখছিলাম -> দেখো জাতীয় ভুল বোঝা বন্ধ)।
+_PROTECTED = {
+    "করে", "করেছো", "করেছি", "করছো", "করছি", "করতেছো", "করতেছি",
+    "করলে", "করতে", "করার", "হয়ে", "হয়েছে", "হচ্ছে", "হবে", "আছে",
+    "আছো", "আছি", "ছিল", "ছিলাম", "দেখছিলাম", "দেখছো", "দেখেছি",
+    "শুনছি", "শুনছো", "বলছি", "বলছো", "বলেছি", "যাচ্ছি", "যাচ্ছো",
+    "আসছি", "খাচ্ছি", "খেয়েছো", "ঘুমাচ্ছি", "ভাবছি", "জানি", "জানো",
+    "পারি", "পারো", "পারছি", "পারছো", "চাই", "চাও", "লাগছে", "লাগে",
+    "মতো", "মত", "জন্য", "থেকে", "সাথে", "কাছে", "পরে", "আগে",
+    "এখন", "তখন", "যখন", "কখন", "কেন", "কীভাবে", "কিভাবে", "কোথায়",
+    "কত", "কয়টা", "সব", "অনেক", "একটু", "খুব", "আরো", "আরও",
+    "কথা", "কাজ", "দিন", "রাত", "বাড়ি", "বাসা", "মানুষ", "বন্ধু",
+    "দেরি", "তাড়াতাড়ি", "আস্তে", "জোরে", "দূরে", "কাছে",
+}
+# Bangla suffixes: ক্রোমে/ইউটিউবে/গানটা/কথাগুলো are the keyword
+# plus grammar, not a mishearing — keep the whole token.
+_SUFFIXES = ("গুলো", "গুলা", "টাতে", "টায়", "টা", "টি", "তে", "ে",
+             "এ", "কে", "র", "এর", "দের", "য়", "তে")
 
 
 @dataclass
@@ -185,7 +223,13 @@ def correct_mishearings(text: str) -> Tuple[str, List[Tuple[str, str]]]:
     tokens = corrected.split()
     new_tokens = []
     for token in tokens:
-        if token in INTENT_KEYWORDS or len(token) < 3:
+        if token in INTENT_KEYWORDS or token in _PROTECTED \
+                or len(token) < 3:
+            new_tokens.append(token)
+            continue
+        # keyword + Bangla suffix (ক্রোমে, গানটা) is grammar, keep it
+        if any(token.startswith(kw) and token[len(kw):] in _SUFFIXES
+               for kw in INTENT_KEYWORDS if len(kw) >= 3):
             new_tokens.append(token)
             continue
         best, best_score = None, 0.0
@@ -230,8 +274,53 @@ def understand(text: str, context: Optional[List[str]] = None) -> Understanding:
                 corrected = "ইউটিউবে " + corrected
                 corrections.append(("(context)", "ইউটিউবে"))
             confidence += 0.1
+        # v2.8.9 fragment continuation: "খোলো/চালাও/বন্ধ করো"
+        # alone after naming an app means that app (context, like
+        # a human listener) instead of a meaningless fragment.
+        if corrected in ("খোলো", "চালাও", "বন্ধ করো", "চালু করো"):
+            for app in ("ইউটিউব", "ফেসবুক", "ক্রোম", "হোয়াটসঅ্যাপ",
+                        "মেসেঞ্জার", "স্পটিফাই", "টেলিগ্রাম"):
+                if app in recent:
+                    corrected = f"{app} {corrected}"
+                    corrections.append(("(context)", app))
+                    confidence += 0.1
+                    break
     confidence = max(0.0, min(1.0, confidence))
     return Understanding(text, normalized, corrected, confidence, corrections)
+
+
+def score_transcript(text: str) -> float:
+    """v2.8.9: how believable is this STT alternative?
+
+    Google returns several alternatives per language model; the
+    first/fastest is not always what Arafat said. Score by how
+    much of the text is known Bangla/command vocabulary after
+    repair, penalising corrections and garbled fragments — the
+    STT layer picks the highest score, so she understands the
+    intended words instead of the first mishearing."""
+    understood = understand(text)
+    corrected = understood.corrected
+    if not corrected:
+        return 0.0
+    tokens = corrected.split()
+    known = sum(1 for t in tokens
+                if t in INTENT_KEYWORDS or t in _PROTECTED
+                or any(t.startswith(kw) for kw in INTENT_KEYWORDS
+                       if len(kw) >= 3))
+    score = understood.confidence
+    score += 0.35 * (known / max(1, len(tokens)))
+    score -= 0.04 * len(understood.corrections)
+    if len(tokens) >= 2:
+        score += 0.05
+    return round(score, 4)
+
+
+def best_transcript(candidates) -> str:
+    """Pick the most believable STT alternative (v2.8.9)."""
+    cleaned = [c.strip() for c in candidates or [] if c and c.strip()]
+    if not cleaned:
+        return ""
+    return max(cleaned, key=score_transcript)
 
 
 # v2.4: আয়েশা কখনো "আবার বলো" বলে না — ভুল শুনলেও সবচেয়ে

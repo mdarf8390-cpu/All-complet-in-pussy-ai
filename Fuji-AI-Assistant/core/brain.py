@@ -61,12 +61,12 @@ def _env_int(name: str, default: int) -> int:
 
 def context_char_budget() -> int:
     """Max chars of history/context sent to the model (smaller=faster)."""
-    return max(500, _env_int("AYESHA_CONTEXT_CHARS", 2500))
+    return max(500, _env_int("AYESHA_CONTEXT_CHARS", 1600))  # v2.8.9 faster prompt
 
 
 def max_tokens() -> int:
     """Reply length cap; short replies start speaking sooner."""
-    return max(16, _env_int("AYESHA_MAX_TOKENS", 140))
+    return max(16, _env_int("AYESHA_MAX_TOKENS", 100))  # v2.8.9 short reply, voice sooner
 
 
 def keep_alive() -> str:
@@ -102,7 +102,7 @@ def trim_context(turns, char_budget=None, max_turns=None):
     if char_budget is None:
         char_budget = context_char_budget()
     if max_turns is None:
-        max_turns = max(1, _env_int("AYESHA_CONTEXT_TURNS", 6))
+        max_turns = max(1, _env_int("AYESHA_CONTEXT_TURNS", 4))  # v2.8.9
     texts = []
     for turn in turns or []:
         if isinstance(turn, str):
@@ -200,7 +200,7 @@ class Brain:
     # Ollama Check
     # =====================================================
 
-    def ping(self, max_age: float = 10.0):
+    def ping(self, max_age: float = 30.0):  # v2.8.9 fewer round-trips
         """Ollama reachable?  Cached for *max_age*s so checking before
         every reply does not add a round-trip to the reply latency."""
         now = time.monotonic()
@@ -210,7 +210,7 @@ class Brain:
         result = False
         if requests is not None:
             try:
-                r = requests.get(OLLAMA_BASE + "/api/tags", timeout=2)
+                r = requests.get(OLLAMA_BASE + "/api/tags", timeout=0.6)  # v2.8.9
                 result = r.status_code == 200
             except Exception:
                 result = False
@@ -474,7 +474,7 @@ class Brain:
         except Exception:
             return "শুনতেছি, বলো। আমি আছি তোমার পাশে।"
 
-    def _stream_prompt(self, text: str) -> str:
+    def _stream_prompt(self, text: str, heard_as: str = "") -> str:
         history = trim_context(self.history)
         history_block = ""
         if history:
@@ -491,10 +491,12 @@ class Brain:
             "চাইলে তবেই বেশি। শুধু উত্তরটাই বলো। "
             "বাংলা-ইংরেজি মিলিয়ে বললেও পুরো বুঝবে; উত্তর মূলত "
             "বাংলায়, স্বাভাবিক ইংরেজি শব্দ মিশিয়ে বলতে পারো।\n\n"
-            f"{history_block}আরাফাত: {text}\nআয়েশা:"
+            + (f"ভয়েসে শোনা গেছে: {heard_as} — সম্ভাব্য অর্থ ধরে "
+               "উত্তর দাও, আবার বলতে বলবে না।\n" if heard_as else "")
+            + f"{history_block}আরাফাত: {text}\nআয়েশা:"
         )
 
-    def ask_stream(self, text: str):
+    def ask_stream(self, text: str, heard_as: str = ""):
         """Yield answer sentences as they are generated.
 
         Fast-path intents and the offline fallback yield instantly;
@@ -522,7 +524,7 @@ class Brain:
         def _free_producer():
             try:
                 from core.free_brain import free_chat
-                free = free_chat(text)
+                free = free_chat(text, heard_as=heard_as)  # v2.8.9
             except Exception:
                 free = None
             if free:
@@ -536,7 +538,7 @@ class Brain:
             # one answers within ~0.7s Ollama never even starts --
             # before, it generated a full reply on the GPU for
             # EVERY message even when it lost the race.
-            if stop_ollama.wait(0.7):
+            if stop_ollama.wait(0.25):  # v2.8.9 hedge 0.7->0.25s, CPU-only so GPU stays low
                 events.put(("ollama", None))
                 return
             try:
@@ -545,7 +547,7 @@ class Brain:
                     return
                 payload = {
                     "model": self.model,
-                    "prompt": self._stream_prompt(text),
+                    "prompt": self._stream_prompt(text, heard_as),
                     "stream": True,
                     "keep_alive": keep_alive(),
                     "options": ollama_options(),
@@ -588,7 +590,7 @@ class Brain:
         winner = None
         finished = set()
         spoken = []
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + 8  # v2.8.9 never hang silent; local fallback after
         while len(finished) < 2:
             timeout = max(0.1, deadline - time.monotonic())
             try:

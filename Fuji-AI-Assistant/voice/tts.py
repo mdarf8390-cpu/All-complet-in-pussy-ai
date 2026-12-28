@@ -457,7 +457,7 @@ class TextToSpeech:
                     text, voice, rate=f"{rate:+d}%",
                     pitch=f"{pitch:+d}Hz", volume=f"{vol:+d}%")
                 await asyncio.wait_for(communicate.save(path),
-                                       timeout=4)
+                                       timeout=2.5)  # v2.8.9 voice must start fast
                 if os.path.getsize(path) > 200:
                     return
                 last_exc = RuntimeError("Edge-TTS empty audio")
@@ -477,7 +477,7 @@ class TextToSpeech:
         request = urllib.request.Request(
             "https://translate.google.com/translate_tts?" + query,
             headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(request, timeout=6) as response:
+        with urllib.request.urlopen(request, timeout=4) as response:  # v2.8.9
             data = response.read()
         if len(data) <= 200:
             raise RuntimeError("Google TTS empty audio")
@@ -515,26 +515,67 @@ class TextToSpeech:
                 return None  # v2.7.9: pyttsx3 offline voice, no wait
         except Exception:
             pass
+        # v2.8.9 hedge: Edge (best female neural) starts first;
+        # if it has not produced audio in 0.9 s, Google Bangla
+        # female starts in parallel and whichever finishes first
+        # plays. Before, Edge failure chain + then Google was
+        # serial — seconds of silence before any voice. One clip
+        # = one voice, so no mid-answer voice switching.
         stamp = f"{threading.get_ident()}.{int(time.time()*1000)}"
-        for name, make in (
-                ("edge", lambda tmp: asyncio.run(
-                    self._edge_synthesize(text, tmp))),
-                ("gtts", lambda tmp: self._synthesize_gtts(text, tmp))):
+        import queue as _queue
+        done_q: "_queue.Queue" = _queue.Queue()
+        def _run(name, make):
             tmp = path + f".{stamp}.{name}.tmp"
             try:
                 make(tmp)
                 if os.path.getsize(tmp) > 200:
-                    try:
-                        os.replace(tmp, path)
-                        return path
-                    except OSError:
-                        return tmp
+                    done_q.put((name, tmp))
+                    return
             except Exception as exc:
                 logger.warning("TTS %s failed (%s)", name, exc)
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
+            done_q.put((name, None))
+        edge_thread = threading.Thread(
+            target=_run, args=("edge", lambda tmp: asyncio.run(
+                self._edge_synthesize(text, tmp))),
+            daemon=True, name="ayesha-tts-edge")
+        edge_thread.start()
+        gtts_started = False
+        finished = set()
+        deadline = time.monotonic() + 6
+        while len(finished) < (2 if gtts_started else 1) or \
+                (not gtts_started and time.monotonic() < deadline):
+            wait_s = 0.9 if not gtts_started else max(
+                0.05, deadline - time.monotonic())
+            try:
+                name, tmp = done_q.get(timeout=wait_s)
+            except Exception:
+                if not gtts_started:
+                    gtts_started = True
+                    threading.Thread(
+                        target=_run,
+                        args=("gtts", lambda t: self._synthesize_gtts(
+                            text, t)),
+                        daemon=True, name="ayesha-tts-gtts").start()
+                    continue
+                break
+            finished.add(name)
+            if tmp:
+                try:
+                    os.replace(tmp, path)
+                    return path
+                except OSError:
+                    return tmp
+            if name == "edge" and not gtts_started:
+                gtts_started = True
+                threading.Thread(
+                    target=_run,
+                    args=("gtts", lambda t: self._synthesize_gtts(
+                        text, t)),
+                    daemon=True, name="ayesha-tts-gtts").start()
         return None
 
     def _play_file(self, path: str) -> bool:

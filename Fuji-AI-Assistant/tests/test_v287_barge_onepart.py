@@ -9,7 +9,7 @@ class T(unittest.TestCase):
         self.assertEqual(len(_split_chunks(t)), 1)
     def test_assistant_emits_once(self):
         src=(ROOT/"core/assistant.py").read_text()
-        self.assertIn("ONE part", src)
+        self.assertIn("ONE calm part", src)  # v2.8.9 first sentence fast, rest one part
         self.assertNotIn("len(buffer) >= 110", src)
     def test_speak_stream_joins(self):
         src=(ROOT/"voice/tts.py").read_text()
