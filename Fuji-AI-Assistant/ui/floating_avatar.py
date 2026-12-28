@@ -1347,10 +1347,11 @@ class FloatingAvatar:
                 label=("✓ " if name == self.emotion else "   ") + name,
                 command=lambda n=name: self.set_emotion(n))
         menu.add_cascade(label="Emotion", menu=emotions)
-        menu.add_command(label="কথা থামাও (Stop talking)" if self._talking
-                         else "কথা বলো (Start talking)",
-                         command=(self.stop_talking if self._talking
-                                  else self.start_talking))
+        # মুখ শুধু আসল কণ্ঠ বাজলেই নড়বে — হাতে start নয়,
+        # শুধু থামানো যাবে।
+        if self._talking:
+            menu.add_command(label="কথা থামাও (Stop talking)",
+                             command=self.stop_talking)
         menu.add_separator()
         menu.add_command(label="বন্ধ করো (Close)",
                          command=self._goodbye_and_close)

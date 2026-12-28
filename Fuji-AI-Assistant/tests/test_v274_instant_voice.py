@@ -89,3 +89,17 @@ class InstantVoiceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MouthSyncTest(unittest.TestCase):
+    def test_mouth_starts_only_at_playback(self):
+        from voice.tts import TextToSpeech
+        tts = TextToSpeech()
+        order = []
+        with patch.object(tts, "_synthesize_cached",
+                          side_effect=lambda c: order.append("synth") or "/tmp/x.mp3"), \
+             patch.object(tts, "_play_file",
+                          side_effect=lambda p: order.append("play") or True):
+            self.assertTrue(tts._speak_now(
+                "হ্যালো।", -1, on_start=lambda: order.append("mouth")))
+        self.assertEqual(order, ["synth", "mouth", "play"])

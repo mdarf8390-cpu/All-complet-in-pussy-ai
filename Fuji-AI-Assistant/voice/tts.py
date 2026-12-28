@@ -218,8 +218,11 @@ class TextToSpeech:
                     result["ok"] = False  # dropped by stop()
                 else:
                     self._speaking.set()
-                    _safe_call(on_start)
-                    result["ok"] = self._speak_now(text, generation)
+                    # মুখ শুধু আসল শব্দ বাজার মুহূর্তে নড়বে:
+                    # on_start এখানে নয় (তৈরির সময় চুপ থাকে),
+                    # _speak_now বাজানোর ঠিক আগে ডাকবে।
+                    result["ok"] = self._speak_now(
+                        text, generation, on_start=on_start)
             except Exception:  # worker must never die on one utterance
                 logger.exception("TTS failed for %r", text[:60])
                 result["ok"] = False
@@ -229,7 +232,8 @@ class TextToSpeech:
                 done.set()
                 self._queue.task_done()
 
-    def _speak_now(self, text: str, generation: int = -1) -> bool:
+    def _speak_now(self, text: str, generation: int = -1,
+                   on_start=None) -> bool:
         """v2.7.2: chunk ধরে বলি — প্রথম ছোট অংশটা synthesize
         হলেই বাজা শুরু, পরের অংশ তখন পেছনে তৈরি হয়। আগে পুরো
         উত্তরের MP3 নামা শেষ না হলে কণ্ঠ শুরুই হতো না, তাই
@@ -246,6 +250,8 @@ class TextToSpeech:
                 if generation != -1 and generation != self._generation:
                     return played_any  # stop() / barge-in
                 path = futures[i].result()
+                if path and not played_any:
+                    _safe_call(on_start)  # শব্দ শুরুর ঠিক আগে মুখ নড়বে
                 if path and self._play_file(path):
                     played_any = True
                 elif path is None:
@@ -255,6 +261,7 @@ class TextToSpeech:
                 # (আগে এখানে return হয়ে চুপ করে থাকত)।
         if played_any:
             return True
+        _safe_call(on_start)
         if self._speak_pyttsx3(text):
             return True
         logger.warning(
