@@ -225,6 +225,14 @@ class ReasoningEngine:
 
         for keyword, config in self.intent_map.items():
             aliases = config.get("aliases", [keyword])
+            # v2.8.4: merely MENTIONING an app ("আমি ক্রোমে
+            # দেখছিলাম") must not open it — that was Chrome
+            # opening while he was just talking. Need an explicit
+            # open/search word, or a bare 1-2 word command.
+            has_command = any(w in lowered for w in
+                              self.OPEN_WORDS + self.SEARCH_WORDS)
+            if not has_command and len(lowered.split()) > 2:
+                continue
             if any(alias in lowered for alias in aliases):
                 decision.intent = keyword
                 decision.goal = config["goal"]

@@ -48,7 +48,7 @@ class NaturalVoiceTests(unittest.TestCase):
         self.assertLessEqual(cfg.threshold_factor, 2.0)
         self.assertLessEqual(cfg.min_rms, 0.007)
         self.assertLessEqual(cfg.min_speech_ms, 180)
-        self.assertGreaterEqual(cfg.end_silence_ms, 1600)
+        self.assertGreaterEqual(cfg.end_silence_ms, 1000)  # v2.8.4: 1600 felt late
 
     def test_visible_rows_and_colorful_ui(self):
         src = (ROOT / "main.py").read_text(encoding="utf-8")

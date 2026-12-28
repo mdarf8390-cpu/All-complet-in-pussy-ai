@@ -475,10 +475,25 @@ class AyeshaAssistant:
                 # instead of waiting for the whole reply (the old
                 # ask_text join was 1-2s of the perceived delay).
                 parts = []
+                buffer = ""
                 for sentence in self.brain.ask_stream(text):
                     parts.append(sentence)
+                    # v2.8.4: emit first chunk fast, then merge
+                    # following sentences into one clip — speaking
+                    # every tiny sentence separately sounded late,
+                    # broken and stepwise.
+                    buffer = (buffer + " " + sentence).strip() \
+                        if buffer else sentence
+                    if len(buffer) >= 110 or \
+                            (len(parts) == 1 and len(buffer) >= 35):
+                        try:
+                            on_reply_sentence(buffer)
+                        except Exception:
+                            pass
+                        buffer = ""
+                if buffer:
                     try:
-                        on_reply_sentence(sentence)
+                        on_reply_sentence(buffer)
                     except Exception:
                         pass
                 reply = " ".join(parts).strip()

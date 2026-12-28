@@ -142,7 +142,7 @@ class SpeechToText:
         self.language = language
         if max_retries is None:
             try:
-                max_retries = int(os.environ.get("AYESHA_STT_RETRIES", "2"))
+                max_retries = int(os.environ.get("AYESHA_STT_RETRIES", "1"))
             except ValueError:
                 max_retries = 2
         #: Quick retries on empty/low-confidence (same audio); max 2.
@@ -413,28 +413,43 @@ class SpeechToText:
         return sr
 
     def _recognize_google(self, recognizer, audio) -> str:
+        """v2.8.4: bn-BD and bn-IN race in PARALLEL, first real
+        transcript wins. The old serial bn-BD -> bn-IN -> en-US
+        chain (x retries) took many seconds and heard poorly.
+        en-US runs only if both Bangla models hear nothing
+        (mixed Bangla+English commands)."""
         sr = self._sr()
-        try:
-            return recognizer.recognize_google(audio, language=self.language)
-        except sr.UnknownValueError:
-            # bn-BD sometimes misses what bn-IN catches (original code
-            # used bn-IN); retry once before giving up as silence.
-            if self.language.lower().startswith("bn") \
-                    and self.language.lower() != "bn-in":
+        langs = [self.language]
+        if self.language.lower().startswith("bn") \
+                and self.language.lower() != "bn-in":
+            langs.append("bn-IN")
+
+        def one(lang):
+            try:
+                return recognizer.recognize_google(audio, language=lang)
+            except sr.UnknownValueError:
+                return ""
+        if len(langs) == 1:
+            try:
+                return one(langs[0])
+            except sr.RequestError as exc:
+                raise self._google_request_error(exc)
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        errors = []
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(one, lang) for lang in langs]
+            for fut in as_completed(futures):
                 try:
-                    return recognizer.recognize_google(audio, language="bn-IN")
-                except sr.UnknownValueError:
-                    # v2.8.3: Bangla+English mixed / English command —
-                    # bn models miss it, en-US catches it; the mixed
-                    # layer then maps it to Bangla commands.
-                    try:
-                        return recognizer.recognize_google(
-                            audio, language="en-US")
-                    except sr.UnknownValueError:
-                        return ""
+                    text = (fut.result() or "").strip()
                 except sr.RequestError as exc:
-                    raise self._google_request_error(exc)
-            return ""
+                    errors.append(exc)
+                    continue
+                if text:
+                    return text
+        if errors and len(errors) == len(langs):
+            raise self._google_request_error(errors[0])
+        try:
+            return one("en-US")
         except sr.RequestError as exc:
             raise self._google_request_error(exc)
 

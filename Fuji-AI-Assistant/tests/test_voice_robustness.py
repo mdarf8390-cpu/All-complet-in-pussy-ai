@@ -296,11 +296,11 @@ class SttRobustnessTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(stt.last_confidence, 0.9)
 
-    def test_max_two_retries(self):
+    def test_max_one_retry_default(self):  # v2.8.4 faster hearing
         stt, calls = self._offline_stt(["", "", "", "দেরি হয়ে গেছে"])
         text = stt.transcribe_audio_bytes(sine_pcm(0.1, 0.5))
         self.assertEqual(text, "")
-        self.assertEqual(len(calls), 3)  # 1 attempt + 2 retries
+        self.assertEqual(len(calls), 2)  # 1 attempt + 1 retry (v2.8.4)
 
     def test_whisper_prompt_and_temperature(self):
         from voice.stt import WHISPER_INITIAL_PROMPT, SpeechToText

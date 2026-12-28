@@ -1,57 +1,20 @@
 {
+  "settings_version": 284,
   "character_name": "Ayesha",
-  "character_size": 200,
-  "character_opacity": 0.8,
-  "auto_start": false,
+  "character_size": 220,
   "voice_enabled": true,
+  "floating_avatar": true,
+  "listener_enabled": true,
   "theme": "dark",
-  "language": "bengali",
-  "media_detection": true,
-  "character_position": "bottom-right",
-  "version": "1.0.0",
-  "created": "2026-07-18",
-  "creator": "Arafat (Pipraa)",
-  "app_name": "Ayesha-Pipraa Desktop Application",
-  "character_emotions": {
-    "happy": true,
-    "sad": true,
-    "excited": true,
-    "thinking": true,
-    "confused": true,
-    "neutral": true
-  },
-  "features": {
-    "floating_avatar": true,
-    "3d_character": false,
-    "media_detection": true,
-    "character_memory": true,
-    "feature_requests": true,
-    "voice_output": true,
-    "bangla_support": true,
-    "avatar_3d_vrm_optional": true
-  },
-  "controls": {
-    "show_settings": true,
-    "hide_character": true,
-    "show_character": true,
-    "open_chat": true,
-    "check_media": true,
-    "exit_app": true
-  },
-  "ui": {
-    "window_width": 900,
-    "window_height": 600,
-    "header_height": 80,
-    "font_size": 12,
-    "button_height": 40,
-    "padding": 15
-  },
   "tts_voice": "bn-BD-NabanitaNeural",
   "tts_voice_key": "sweet_sensitive",
-  "tts_pitch": 6,
-  "tts_rate_percent": 6,
+  "tts_pitch": 8,
+  "tts_rate_percent": 3,
   "avatar_variant": "kimono",
   "avatar_opacity": 1.0,
   "proactive": true,
-  "desktop_mate": true
+  "screen_monitor": true,
+  "desktop_mate": true,
+  "avatar_3d": true,
+  "cinematic": true
 }

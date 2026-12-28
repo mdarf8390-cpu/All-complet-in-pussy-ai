@@ -422,10 +422,11 @@ class VRMAvatar:
             self._opened = True
             return url
 
-        webbrowser.open(url)
-        self._opened = True
-        logger.info("VRM avatar opened in browser: %s", url)
-        return url
+        # v2.8.4: NEVER fall back to the browser. Opening Chrome
+        # while he is just talking (pywebview missing/failed) was
+        # the reported bug; caller falls back to the sprite avatar.
+        raise RuntimeError(
+            "pywebview window unavailable; not opening browser")
 
     def _open_webview(self, url: str, block=False) -> bool:
         try:
@@ -454,13 +455,10 @@ class VRMAvatar:
             try:
                 webview.start()
             except Exception:
-                logger.warning("pywebview loop failed; opening browser",
-                               exc_info=True)
+                # v2.8.4: no browser fallback, ever (Chrome bug).
+                logger.warning("pywebview loop failed", exc_info=True)
                 self._window = None
-                try:
-                    webbrowser.open(url)
-                except Exception:
-                    pass
+                self._opened = False
 
         if block:
             _run()

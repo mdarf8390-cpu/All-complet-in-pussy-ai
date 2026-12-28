@@ -7,7 +7,8 @@ Primary voice: Microsoft Edge neural TTS via the `edge_tts` package
 the constructor arg or AYESHA_TTS_VOICE env var set by core config).
 Edge-TTS synthesises online, so it needs internet; the generated MP3 is
 played locally cross-platform:
-  Windows : PowerShell MediaPlayer (waitable/stoppable), else os.startfile
+  Windows : MCI / PowerShell MediaPlayer (never os.startfile:
+            that opened the MP3 in Chrome, step by step)
   macOS   : afplay
   Linux   : mpg123 / ffplay / mpv / cvlc, whichever is installed
   any     : `playsound` package if installed (tried first)
@@ -143,6 +144,8 @@ class TextToSpeech:
         self._speaking = threading.Event()
         self._generation = 0    # bumped by stop() to drop queued items
         self._mci_alias = None  # Windows MCI alias while playing
+        self._synth_locks = {}  # per-cache-path: prefetch+worker share
+        self._synth_locks_guard = threading.Lock()
         # v2.7.9 barge-in/echo: what she is saying right now.
         self.current_text = ""
         self.speaking_since = 0.0
@@ -435,11 +438,13 @@ class TextToSpeech:
         # উজ্জ্বল, ভালোবাসায় কোমল। রোবটের মতো একঘেয়ে নয়।
         pitch, rate_pct, vol_pct = emotion_prosody(
             self.pitch, rate_pct, text)
-        attempts = [(self.voice, pitch, rate_pct, vol_pct),
-                    (self.voice, NATURAL_PITCH, NATURAL_RATE, +6)]
+        # v2.8.4: at most 2 attempts, short timeout — the old
+        # 4-attempt x 7s chain was the late, stepwise voice.
+        attempts = [(self.voice, pitch, rate_pct, vol_pct)]
         for alt in self._FEMALE_FALLBACKS:
             if alt != self.voice:
                 attempts.append((alt, NATURAL_PITCH, NATURAL_RATE, +6))
+                break
         last_exc = None
         for voice, pitch, rate, vol in attempts:
             try:
@@ -447,7 +452,7 @@ class TextToSpeech:
                     text, voice, rate=f"{rate:+d}%",
                     pitch=f"{pitch:+d}Hz", volume=f"{vol:+d}%")
                 await asyncio.wait_for(communicate.save(path),
-                                       timeout=7)
+                                       timeout=4)
                 if os.path.getsize(path) > 200:
                     return
                 last_exc = RuntimeError("Edge-TTS empty audio")
@@ -467,7 +472,7 @@ class TextToSpeech:
         request = urllib.request.Request(
             "https://translate.google.com/translate_tts?" + query,
             headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(request, timeout=20) as response:
+        with urllib.request.urlopen(request, timeout=6) as response:
             data = response.read()
         if len(data) <= 200:
             raise RuntimeError("Google TTS empty audio")
@@ -484,6 +489,16 @@ class TextToSpeech:
         if not text:
             return None
         path = self._cache_path(text)
+        # v2.8.4: prefetch thread and worker used to synthesise the
+        # SAME clip twice in parallel, doubling network wait and
+        # making speech late/broken. One synthesis per clip now;
+        # the other caller waits and reuses the cached file.
+        with self._synth_locks_guard:
+            lock = self._synth_locks.setdefault(path, threading.Lock())
+        with lock:
+            return self._synthesize_cached_locked(text, path)
+
+    def _synthesize_cached_locked(self, text: str, path: str):
         try:
             if os.path.getsize(path) > 200:
                 return path
@@ -535,12 +550,9 @@ class TextToSpeech:
 
         cmd = self._player_command(path)
         if cmd is None:
-            if sys.platform.startswith("win"):
-                try:
-                    os.startfile(path)  # noqa: S606 - user's own temp file
-                    return True  # fire-and-forget; cannot wait/stop
-                except OSError as exc:
-                    logger.warning("os.startfile failed (%s)", exc)
+            # v2.8.4: NEVER os.startfile an MP3 — Windows handed it
+            # to Chrome, which opened while he was just talking
+            # and played the voice step by step in the browser.
             logger.warning(
                 "No audio player found (install mpg123/ffplay on Linux, "
                 "or: pip install playsound)")
@@ -576,8 +588,21 @@ class TextToSpeech:
 
     def _play_mci(self, path: str) -> bool:
         alias = f"ayesha{threading.get_ident() % 100000}"
-        if not self._mci(
-                f'open "{path}" type mpegvideo alias {alias}'):
+        # Short (8.3) path: MCI chokes on some long/Unicode paths,
+        # which silently pushed playback to the Chrome fallback.
+        play_path = path
+        try:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(1024)
+            if ctypes.windll.kernel32.GetShortPathNameW(
+                    path, buf, 1024):
+                play_path = buf.value or path
+        except Exception:
+            pass
+        opened = self._mci(
+            f'open "{play_path}" type mpegvideo alias {alias}') or \
+            self._mci(f'open "{play_path}" alias {alias}')
+        if not opened:
             return False
         self._mci_alias = alias
         try:
@@ -617,7 +642,11 @@ class TextToSpeech:
         if sys.platform == "darwin":
             return ["afplay", path] if shutil.which("afplay") else None
         if sys.platform.startswith("win"):
-            if shutil.which("powershell"):
+            ps = shutil.which("powershell") or os.path.join(
+                os.environ.get("SystemRoot", r"C:\Windows"),
+                "System32", "WindowsPowerShell", "v1.0",
+                "powershell.exe")
+            if os.path.exists(ps):
                 # MediaPlayer is waitable (unlike os.startfile) so
                 # on_done/stop() behave; sleep for the clip duration.
                 safe_path = path.replace("'", "''")
@@ -632,7 +661,7 @@ class TextToSpeech:
                     "Start-Sleep -Seconds "
                     "($p.NaturalDuration.TimeSpan.TotalSeconds + 0.3) };"
                     "$p.Close()")
-                return ["powershell", "-NoProfile", "-Command", script]
+                return [ps, "-NoProfile", "-NonInteractive", "-Command", script]
             return None
         for name, args in (("mpg123", ["-q"]), ("ffplay", ["-nodisp",
                            "-autoexit", "-loglevel", "quiet"]),
@@ -764,8 +793,8 @@ def _clean_for_speech(text) -> str:
     return _naturalize_for_speech(text)
 
 
-def _split_chunks(text: str, first_max: int = 170,
-                  max_len: int = 170) -> list:
+def _split_chunks(text: str, first_max: int = 420,
+                  max_len: int = 420) -> list:
     """v2.7.6 স্বাভাবিক মানুষের মতো একটানা কথা: পুরো বাক্য এক
     chunk-এ, ছোট ছোট বাক্য জুড়ে একসাথে — আগে প্রথম অংশ ২৬
     অক্ষরে কেটে ফেলায় কথা ভাঙা ভাঙা শোনাত, প্রতি টুকরোয়

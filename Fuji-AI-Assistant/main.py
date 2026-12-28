@@ -83,6 +83,15 @@ def load_settings() -> dict:
             settings["avatar_3d"] = bool(data["avatar_3d"])
         if "cinematic" in data:
             settings["cinematic"] = bool(data["cinematic"])
+        # v2.8.4 settings clean: old/messed settings reset once to
+        # known-good defaults (mic+voice+avatar ON); his voice
+        # choice, character and size are kept. Memory untouched.
+        if int(data.get("settings_version", 0) or 0) < 284:
+            for key in ("listener_enabled", "voice_enabled",
+                        "floating_avatar", "desktop_mate",
+                        "cinematic", "screen_monitor", "proactive",
+                        "avatar_3d"):
+                settings[key] = True
         # v2.8.0: আগের ডিফল্ট কণ্ঠ থাকলে মিষ্টি নরমটায় যাবে
         # (নিজে বেছে নেওয়া অন্য কণ্ঠ বদলাবে না)।
         if settings.get("tts_voice_key") == "natural_ayesha":
@@ -1279,7 +1288,9 @@ class AyeshaApp:
     def _save_settings(self):
         try:
             path = BASE_DIR / "ayesha_settings.json"
-            data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            # v2.8.4: write ONLY clean known keys (old legacy junk
+            # merged back in every save was part of the mess).
+            data = {"settings_version": 284}
             data["tts_voice"] = self.settings["tts_voice"]
             data["tts_voice_key"] = self.settings.get("tts_voice_key", "sweet_sensitive")
             data["desktop_mate"] = bool(
@@ -1491,8 +1502,9 @@ class AyeshaApp:
                     vrm = VRMAvatar(size=360, parent=self.app)
                     available, reason = vrm.is_available()
                     if available:
+                        vrm.show()  # raises if no webview window;
+                        # never opens Chrome (v2.8.4)
                         self.avatar = vrm
-                        self.avatar.show()
                         return
                     logger.warning("3D unavailable (%s); sprite", reason)
                 except Exception as exc:
