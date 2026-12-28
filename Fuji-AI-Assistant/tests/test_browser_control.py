@@ -175,15 +175,18 @@ class ExecuteTests(unittest.TestCase):
             + quote_plus("বাংলাদেশের রাজধানী"))
 
     def test_youtube_and_site_urls(self):
-        with mock.patch.object(bc.webbrowser, "open", return_value=True) as open_:
+        # v2.7.2: search পেজ নয়, সরাসরি watch+autoplay
+        with mock.patch.object(bc.webbrowser, "open", return_value=True) as open_, \
+             mock.patch("automation.youtube_play.resolve_video_id",
+                        return_value="dQw4w9WgXcQ"):
             bc.execute_browser_command(
                 bc.parse_browser_command("ইউটিউবে লালন গান চালাও"))
             bc.execute_browser_command(
                 bc.parse_browser_command("Facebook খোলো"))
         self.assertEqual(
             [c.args[0] for c in open_.call_args_list],
-            ["https://www.youtube.com/results?search_query="
-             + quote_plus("লালন গান"),
+            ["https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+             "&autoplay=1&feature=share",
              "https://www.facebook.com"])
 
     def test_open_browser_executable_and_fallback(self):

@@ -477,10 +477,12 @@ class AyeshaApp:
                 kind, payload = self.ui_queue.get_nowait()
                 if kind == "reply":
                     result = payload
+                    # v2.7.2: কণ্ঠ আগে শুরু, লেখা সঙ্গে সঙ্গে —
+                    # দুটো একসাথে, কণ্ঠ পেছনে পড়ে থাকে না।
+                    self._speak(result["reply"])
                     self._append("আয়েশা", result["reply"])
                     self._set_emotion(result.get("emotion", "happy"))
                     self._execute_reply_actions(result)
-                    self._speak(result["reply"])
                     self._set_status("")
                 elif kind == "user":
                     self._append("🎤 তুমি (শুনেছি)", payload)
@@ -571,6 +573,10 @@ class AyeshaApp:
             self.tts = TextToSpeech(voice=self.settings["tts_voice"])
             self.tts.pitch = self.settings.get("tts_pitch", 35)
             self.tts.rate = 150 + round(self.settings.get("tts_rate_percent", 8) * 1.5)
+            # সাধারণ লাইন আগেই তৈরি — বলার সময় দেরি নেই
+            self.tts.prewarm([
+                "হ্যালো, আমি আয়েশা।", "শুনতেছি।", "আচ্ছা, করতেছি।",
+                "হয়ে গেছে।", "ঠিক আছে।"])
         except Exception as exc:
             logger.warning("TTS unavailable: %s", exc)
             self.tts = None

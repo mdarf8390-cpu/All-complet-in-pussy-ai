@@ -517,17 +517,31 @@ def parse_pc_command(text: str) -> dict | None:
         return _make("play_media", {"mode": "next"}, "পরের গানে যাবো")
     if re.search(r"আগের গান|previous (song|track)|prev (song|track)", t):
         return _make("play_media", {"mode": "prev"}, "আগের গানে ফিরবো")
-    if re.search(r"গান থামাও|পজ করো|pause|গান বন্ধ করো|গান চালু করো|play ?pause", t):
+    if re.search(r"গান থামাও|পজ করো|pause|গান বন্ধ করো|play ?pause", t) or re.fullmatch(r"গান চালু করো", t):
         return _make("play_media", {"mode": "play_pause"},
                      "গান/ভিডিও play-pause করবো")
-    m = re.match(r"(?:ইউটিউবে|youtube-এ|youtube এ)\s+(.+?)\s*(?:চালাও|খুঁজো|দেখাও|সার্চ করো)$", t) \
-        or re.match(r"(?:গান|মিউজিক|song|music)\s+চালাও\s+(.+)$", t) \
-        or re.match(r"play\s+(.+?)(?:\s+on youtube)?$", t) \
-        or re.match(r"(.+?)\s+গানটা?\s+চালাও$", t)
+    # v2.7.2: "গান বাজাও/শোনাও" ধরনের সব রূপই সরাসরি play —
+    # আগে এগুলো কোনো parser-এই ধরত না, শুধু YouTube খুলত।
+    _play_verb = r"(?:চালাও|চালু করো|বাজাও|বাজিয়ে দাও|শোনাও|লাগাও|play করো)"
+    m = re.match(r"(?:ইউটিউবে|youtube-এ|youtube এ)\s+(.+?)\s*(?:" + _play_verb + r"|খুঁজো|দেখাও|সার্চ করো)$", t) \
+        or re.match(r"(?:একটা\s+)?(?:গান|মিউজিক|song|music)\s+" + _play_verb + r"\s+(.+)$", t) \
+        or re.match(r"play\s+(?:a\s+|the\s+)?(.+?)(?:\s+on youtube)?$", t) \
+        or re.match(r"(?:একটা\s+)?(.+?)\s+গান(?:টা)?\s+" + _play_verb + r"$", t) \
+        or re.match(r"(.+?)\s+" + _play_verb + r"\s+গান(?:টা)?$", t)
     if m:
         query = _clean_name(m.group(1))
+        if query.lower() in ("song", "music", "গান", "মিউজিক", "একটা"):
+            query = "বাংলা জনপ্রিয় গান"
+        elif not re.search(r"গান|song|music", query, re.I):
+            query = query + " গান"
         return _make("play_media", {"mode": "youtube_search", "query": query},
-                     f"ইউটিউবে '{query}' খুঁজে চালাবো")
+                     f"ইউটিউবে '{query}' সরাসরি চালাবো")
+    if re.fullmatch(r"(?:একটা\s+)?(?:গান|মিউজিক|song|music)\s+" + _play_verb, t) \
+            or re.fullmatch(r"play\s+(?:a\s+)?(?:song|music)", t):
+        return _make("play_media",
+                     {"mode": "youtube_search",
+                      "query": "বাংলা জনপ্রিয় গান"},
+                     "ইউটিউবে বাংলা গান সরাসরি চালাবো")
 
     # -- mouse --------------------------------------------------------------
     if re.search(r"ডাবল ক্লিক|double click", t):

@@ -168,7 +168,12 @@ class AyeshaAssistant:
             msg = parse_message_command(text)
             if msg:
                 if not msg.get("consequential"):
-                    out = open_service(msg["service"])
+                    # v2.7.2: YouTube-এ গানের নাম থাকলে শুধু হোমপেজ
+                    # নয় — send_message-এর play পথে সরাসরি বাজাই।
+                    if msg["service"] == "youtube" and msg.get("message"):
+                        out = send_message(msg, confirmed=True)
+                    else:
+                        out = open_service(msg["service"])
                     return {"reply": out.get("message", "খুলছি।"),
                             "intent": msg["service"] if msg["service"] == "youtube" else "open_service", "goal": msg["service"],
                             "emotion": "happy", "actions": [out],

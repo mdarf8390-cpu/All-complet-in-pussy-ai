@@ -27,6 +27,9 @@ with nothing installed.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import re
+import time
 import logging
 import os
 import queue
@@ -65,6 +68,7 @@ class TextToSpeech:
         self._player: Optional[subprocess.Popen] = None
         self._speaking = threading.Event()
         self._generation = 0    # bumped by stop() to drop queued items
+        self._mci_alias = None  # Windows MCI alias while playing
 
     # ------------------------------------------------------------------ API
     def speak(self, text: str, on_start: Optional[Callable[[], None]] = None,
@@ -158,6 +162,7 @@ class TextToSpeech:
         with self._lock:
             self._generation += 1
             player = self._player
+        self._mci_stop()
         if player is not None and player.poll() is None:
             try:
                 player.terminate()
@@ -210,7 +215,7 @@ class TextToSpeech:
                 else:
                     self._speaking.set()
                     _safe_call(on_start)
-                    result["ok"] = self._speak_now(text)
+                    result["ok"] = self._speak_now(text, generation)
             except Exception:  # worker must never die on one utterance
                 logger.exception("TTS failed for %r", text[:60])
                 result["ok"] = False
@@ -220,8 +225,32 @@ class TextToSpeech:
                 done.set()
                 self._queue.task_done()
 
-    def _speak_now(self, text: str) -> bool:
-        if self._speak_edge(text):
+    def _speak_now(self, text: str, generation: int = -1) -> bool:
+        """v2.7.2: chunk ধরে বলি — প্রথম ছোট অংশটা synthesize
+        হলেই বাজা শুরু, পরের অংশ তখন পেছনে তৈরি হয়। আগে পুরো
+        উত্তরের MP3 নামা শেষ না হলে কণ্ঠ শুরুই হতো না, তাই
+        লেখা আগে এসে কণ্ঠ দেরিতে আসত।"""
+        chunks = _split_chunks(text)
+        if not chunks:
+            return False
+        from concurrent.futures import ThreadPoolExecutor
+        played_any = False
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(self._synthesize_cached, chunks[0])
+            for i, chunk in enumerate(chunks):
+                if generation != -1 and generation != self._generation:
+                    return played_any  # stop() / barge-in
+                path = future.result()
+                if i + 1 < len(chunks):
+                    future = pool.submit(
+                        self._synthesize_cached, chunks[i + 1])
+                if path and self._play_file(path):
+                    played_any = True
+                elif path is None:
+                    break  # Edge ব্যর্থ -> offline fallback নিচে
+            else:
+                return played_any
+        if played_any:
             return True
         if self._speak_pyttsx3(text):
             return True
@@ -230,45 +259,58 @@ class TextToSpeech:
             "আয়েশা বলতে চেয়েছিল / Ayesha wanted to say: %s", text)
         return False
 
-    # Edge-TTS -------------------------------------------------------
-    async def _edge_synthesize(self, text: str, path: str) -> None:
-        try:
-            import edge_tts
-        except ImportError:
-            raise RuntimeError(
-                "edge-tts ইনস্টল নেই / edge-tts is not installed: "
-                "pip install edge-tts")
-        kwargs = {}
-        if self.rate is not None:
-            # rate is words/min in the legacy API; Edge wants a % offset
-            # from its ~150 wpm baseline.
-            offset = round((self.rate - 150) / 150 * 100)
-            kwargs["rate"] = f"{offset:+d}%"
-        if getattr(self, "pitch", 0):
-            kwargs["pitch"] = f"{int(self.pitch):+d}Hz"
-        communicate = edge_tts.Communicate(text, self.voice, **kwargs)
-        await communicate.save(path)
+    def prewarm(self, texts) -> None:
+        """সাধারণ লাইনগুলো আগেই cache করে রাখি — বলার সময়
+        সঙ্গে সঙ্গে বাজবে (যেমন শুভেচ্ছা/শুনতেছি)।"""
+        def job():
+            for text in texts or []:
+                try:
+                    self._synthesize_cached(str(text).strip())
+                except Exception:
+                    pass
+        threading.Thread(target=job, name="ayesha-tts-prewarm",
+                         daemon=True).start()
 
-    def _speak_edge(self, text: str) -> bool:
-        fd, tmp = tempfile.mkstemp(suffix=".mp3", prefix="ayesha_tts_")
-        os.close(fd)
+    def _cache_path(self, text: str) -> str:
+        key = hashlib.sha256(
+            f"{self.voice}|{self.pitch}|{self.rate}|{text}".encode()
+        ).hexdigest()[:32]
+        cache_dir = os.path.join(tempfile.gettempdir(), "ayesha_tts_cache")
+        os.makedirs(cache_dir, exist_ok=True)
+        return os.path.join(cache_dir, key + ".mp3")
+
+    def _synthesize_cached(self, text: str):
+        """MP3 path (cache-সহ); Edge ব্যর্থ হলে None।"""
+        if not text:
+            return None
+        path = self._cache_path(text)
+        try:
+            if os.path.getsize(path) > 0:
+                return path
+        except OSError:
+            pass
+        tmp = path + f".{threading.get_ident()}.tmp"
         try:
             asyncio.run(self._edge_synthesize(text, tmp))
             if os.path.getsize(tmp) == 0:
                 logger.warning("Edge-TTS produced an empty file")
-                return False
-            return self._play_file(tmp)
+                return None
+            os.replace(tmp, path)
+            return path
         except Exception as exc:
             logger.warning("Edge-TTS failed (%s); trying offline voice", exc)
-            return False
-        finally:
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
+            return None
 
     def _play_file(self, path: str) -> bool:
         """Play an MP3 and wait for it; stop() can terminate the player."""
+        # v2.7.2: Windows-এ সরাসরি MCI — প্রতি বাক্যে PowerShell
+        # চালুর দেরি (~আধা সেকেন্ড+) আর নেই।
+        if sys.platform.startswith("win") and self._play_mci(path):
+            return True
         # playsound (if installed) is the simplest cross-platform route.
         try:
             from playsound import playsound
@@ -304,6 +346,46 @@ class TextToSpeech:
         finally:
             with self._lock:
                 self._player = None
+
+    def _mci(self, command: str) -> bool:
+        try:
+            import ctypes
+            return ctypes.windll.winmm.mciSendStringW(
+                command, None, 0, None) == 0
+        except Exception:
+            return False
+
+    def _mci_stop(self) -> None:
+        alias = self._mci_alias
+        if alias:
+            self._mci(f"stop {alias}")
+            self._mci(f"close {alias}")
+            self._mci_alias = None
+
+    def _play_mci(self, path: str) -> bool:
+        alias = f"ayesha{threading.get_ident() % 100000}"
+        if not self._mci(
+                f'open "{path}" type mpegvideo alias {alias}'):
+            return False
+        self._mci_alias = alias
+        try:
+            if not self._mci(f"play {alias}"):
+                return False
+            import ctypes
+            buf = ctypes.create_unicode_buffer(64)
+            while self._mci_alias == alias:
+                ctypes.windll.winmm.mciSendStringW(
+                    f"status {alias} mode", buf, 64, None)
+                if buf.value.strip().lower() != "playing":
+                    break
+                time.sleep(0.05)
+            return True
+        except Exception:
+            return False
+        finally:
+            if self._mci_alias == alias:
+                self._mci(f"close {alias}")
+                self._mci_alias = None
 
     @staticmethod
     def _player_command(path: str) -> Optional[list]:
@@ -375,6 +457,37 @@ class TextToSpeech:
                 "queued": self._queue.qsize(),
                 "edge_tts": has("edge_tts"), "pyttsx3": has("pyttsx3"),
                 "playsound": has("playsound")}
+
+
+def _split_chunks(text: str, first_max: int = 70,
+                  max_len: int = 160) -> list:
+    """বাক্য ধরে ভাগ; প্রথম অংশ ছোট যাতে কণ্ঠ তাড়াতাড়ি শুরু হয়।"""
+    text = re.sub(r"\s+", " ", (text or "")).strip()
+    if not text:
+        return []
+    parts = re.split(r"(?<=[।.!?])\s+", text)
+    chunks: list = []
+    for part in parts:
+        part = part.strip()
+        while len(part) > max_len:
+            cut = max(part.rfind(",", 0, max_len),
+                      part.rfind("،", 0, max_len),
+                      part.rfind(" ", 0, max_len))
+            if cut < 20:
+                cut = max_len
+            chunks.append(part[:cut + 1].strip())
+            part = part[cut + 1:].strip()
+        if part:
+            chunks.append(part)
+    # প্রথম chunk লম্বা হলে কমায় ভেঙে ছোট করি
+    if chunks and len(chunks[0]) > first_max:
+        first = chunks[0]
+        cut = max(first.rfind(",", 0, first_max),
+                  first.rfind(" ", 0, first_max))
+        if cut >= 15:
+            chunks = [first[:cut + 1].strip(),
+                      first[cut + 1:].strip()] + chunks[1:]
+    return [c for c in chunks if c]
 
 
 def _safe_call(callback: Optional[Callable[[], None]]) -> None:
