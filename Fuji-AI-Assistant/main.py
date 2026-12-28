@@ -1878,24 +1878,24 @@ class AyeshaApp:
             self.ui_queue.put(("status", "🟢 শুনছি… বলো"))
 
     def _is_own_echo(self, text: str) -> bool:
-        """Heard words that are just Ayesha's own voice bouncing
-        back from the speakers — never a command."""
-        tts = self.tts
-        if tts is None:
-            return False
-        import re as _re
-        import time as _t
-        spoken = getattr(tts, "current_text", "") or ""
-        if not spoken and _t.time() - getattr(
-                tts, "last_spoken_at", 0) < 4:
-            spoken = getattr(tts, "last_spoken_text", "")
-        if not spoken:
-            return False
-        norm = lambda t: set(_re.findall(r"[^\s।.!?,;:]+", t.lower()))
-        heard, said = norm(text), norm(spoken)
-        if not heard or not said:
-            return False
-        return len(heard & said) / len(heard) >= 0.6
+        """v2.8.6: shared echo guard — last ~16 sentences she
+        spoke (any TTS instance), Bangla mis-hearings folded.
+        Her own voice is never a command; she will not answer
+        herself in a loop."""
+        try:
+            from voice.echo_guard import is_echo, register_spoken
+            if is_echo(text):
+                return True
+            # Also honour this instance's current/last text.
+            tts = self.tts
+            spoken = getattr(tts, "current_text", "") or \
+                getattr(tts, "last_spoken_text", "")
+            if spoken:
+                register_spoken(spoken)
+                return is_echo(text)
+        except Exception:
+            pass
+        return False
 
     def _on_voice_command(self, text: str):
         if self._is_own_echo(text):

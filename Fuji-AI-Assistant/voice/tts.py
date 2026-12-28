@@ -166,6 +166,13 @@ class TextToSpeech:
         text = _clean_for_speech(text)
         if not text:
             return False
+        # v2.8.6: remember BEFORE playing — her own voice coming
+        # back through the mic is echo, never a command.
+        try:
+            from voice.echo_guard import register_spoken
+            register_spoken(text)
+        except Exception:
+            pass
         done = threading.Event()
         result = {}
         with self._lock:
@@ -320,6 +327,11 @@ class TextToSpeech:
                     result["ok"] = False  # dropped by stop()
                 else:
                     self._speaking.set()
+                    try:
+                        from voice.echo_guard import speaking_started
+                        speaking_started(text)
+                    except Exception:
+                        pass
                     self.current_text = text
                     self.speaking_since = time.time()
                     # মুখ শুধু আসল শব্দ বাজার মুহূর্তে নড়বে:
@@ -334,6 +346,11 @@ class TextToSpeech:
                 if text:
                     self.last_spoken_text = text
                     self.last_spoken_at = time.time()
+                    try:
+                        from voice.echo_guard import speaking_finished
+                        speaking_finished(text)
+                    except Exception:
+                        pass
                 self.current_text = ""
                 self._speaking.clear()
                 _safe_call(on_done)

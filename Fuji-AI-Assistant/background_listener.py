@@ -261,6 +261,15 @@ class WakeWordListener:
         command = (command or "").strip()
         if not command:
             return
+        # v2.8.6: her own voice bouncing back is not a command —
+        # drop it here so she never answers herself in a loop.
+        try:
+            from voice.echo_guard import is_echo
+            if is_echo(command):
+                self._set_state("ignored", "নিজের কণ্ঠের প্রতিধ্বনি বাদ")
+                return
+        except Exception:
+            pass
         # Command goes to on_command untouched; only the state detail
         # carries the fuzzy-wake mark for the UI/log.
         self._set_state("awake", self._wake_detail(command))

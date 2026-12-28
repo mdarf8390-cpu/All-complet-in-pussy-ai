@@ -436,7 +436,12 @@ class SpeechToText:
                 raise self._google_request_error(exc)
         from concurrent.futures import ThreadPoolExecutor, as_completed
         errors = []
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        # v2.8.6: a `with` block here waited for the SLOWER model
+        # even after the first transcript arrived — that was the
+        # long pause after he finished speaking. First wins, the
+        # loser is abandoned, reply starts immediately.
+        pool = ThreadPoolExecutor(max_workers=2)
+        try:
             futures = [pool.submit(one, lang) for lang in langs]
             for fut in as_completed(futures):
                 try:
@@ -446,6 +451,8 @@ class SpeechToText:
                     continue
                 if text:
                     return text
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
         if errors and len(errors) == len(langs):
             raise self._google_request_error(errors[0])
         try:
@@ -468,11 +475,11 @@ class SpeechToText:
         900 ms pause ends a phrase, 250 ms minimum phrase, dynamic
         energy threshold so quiet speech in a noisy room still counts."""
         recognizer.dynamic_energy_threshold = True
-        recognizer.pause_threshold = 1.6  # v2.7.5: was 0.9, cut mid-sentence
+        recognizer.pause_threshold = 0.7  # v2.8.6: instant turn end
         recognizer.phrase_threshold = 0.15  # v2.7.9: short words count
         recognizer.energy_threshold = 55  # v2.8.2: normal soft voice, no shouting
         recognizer.dynamic_energy_ratio = 1.12
-        recognizer.non_speaking_duration = 0.8  # keep word tails
+        recognizer.non_speaking_duration = 0.4  # v2.8.6
 
     def _google_attempts(self, recognizer, audio, retries: int) -> str:
         """Recognize captured Google audio with enhanced-audio retries."""
