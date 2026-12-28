@@ -121,8 +121,8 @@ def features(pcm) -> Optional[Tuple[List[float], int]]:
     if not frames:
         return None
     rms_list = [math.sqrt(sum(v * v for v in f) / FRAME) for f in frames]
-    floor = max(sorted(rms_list)[len(rms_list) // 5], 0.002)
-    thresh = max(floor * 1.4, 0.007)
+    floor = max(sorted(rms_list)[len(rms_list) // 5], 0.0007)
+    thresh = max(floor * 1.2, 0.0022)  # v2.8.2 soft/far voice still measured
     pitches, centroids, zcrs, rolloffs = [], [], [], []
     bands: List[List[float]] = [[] for _ in range(6)]
     for frame, rms in zip(frames, rms_list):
@@ -154,7 +154,7 @@ def features(pcm) -> Optional[Tuple[List[float], int]]:
             k0 = _BANDS[b] * FRAME // SAMPLE_RATE
             k1 = min(_BANDS[b + 1] * FRAME // SAMPLE_RATE, len(mag))
             bands[b].append(math.log(max(sum(mag[k0:k1]) / total, 0.05)))
-    if len(pitches) < 12:
+    if len(pitches) < 8:  # v2.8.2
         return None
     med = lambda l: sorted(l)[len(l) // 2]  # noqa: E731
     out = [med(pitches), med(centroids), med(zcrs)]

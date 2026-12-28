@@ -150,7 +150,7 @@ def frame_rms(frame: AudioLike) -> float:
     return rms(frame)
 
 
-def has_speech_energy(data: AudioLike, min_rms: float = 0.005) -> bool:
+def has_speech_energy(data: AudioLike, min_rms: float = 0.0015) -> bool:  # v2.8.2 soft/far
     """True if *data* contains more than room silence.
 
     Used to decide whether an empty/low-confidence transcript is worth
@@ -173,8 +173,8 @@ def has_speech_energy(data: AudioLike, min_rms: float = 0.005) -> bool:
 # AGC (automatic gain control) with limiter
 # --------------------------------------------------------------------------
 
-def apply_agc(data: AudioLike, target_rms: float = 0.14,
-              max_gain: float = 24.0, min_gain: float = 0.25,
+def apply_agc(data: AudioLike, target_rms: float = 0.16,
+              max_gain: float = 48.0, min_gain: float = 0.25,  # v2.8.2 x48
               limiter_peak: float = 0.95):
     """Normalise level toward *target_rms*, never clipping.
 
@@ -188,7 +188,7 @@ def apply_agc(data: AudioLike, target_rms: float = 0.14,
     if not values:
         return _restore(data, values)
     level = math.sqrt(sum(v * v for v in values) / len(values))
-    if level < 1e-4:  # silence: nothing to gain up
+    if level < 3e-5:  # v2.8.2: even very soft speech gets gained
         return _restore(data, values)
     gain = target_rms / level
     gain = max(min_gain, min(max_gain, gain))
@@ -220,8 +220,8 @@ class StreamingAGC:
     limiter still applies instantly to every frame.
     """
 
-    def __init__(self, target_rms: float = 0.14, max_gain: float = 24.0,
-                 limiter_peak: float = 0.95, adapt: float = 0.08):
+    def __init__(self, target_rms: float = 0.16, max_gain: float = 48.0,
+                 limiter_peak: float = 0.95, adapt: float = 0.20):  # v2.8.2 faster+stronger
         self.target_rms = target_rms
         self.max_gain = max_gain
         self.limiter_peak = limiter_peak
@@ -401,7 +401,7 @@ def trim_silence(data: AudioLike, sample_rate: int = SAMPLE_RATE,
         levels.append(math.sqrt(sum(v * v for v in chunk) / len(chunk))
                       if chunk else 0.0)
     if threshold_rms is None:
-        threshold_rms = max(0.004, 0.08 * max(levels, default=0.0))
+        threshold_rms = max(0.0012, 0.04 * max(levels, default=0.0))  # v2.8.2
     loud = [i for i, lv in enumerate(levels) if lv >= threshold_rms]
     if not loud:
         return _restore(data, [])
@@ -425,7 +425,7 @@ def enhance_pcm(pcm: bytes, sample_rate: int = SAMPLE_RATE,
     audio = apply_agc(audio)
     # Gate after AGC with a threshold relative to the normalised level:
     # pauses (boosted room noise) sink, speech frames pass untouched.
-    audio = noise_gate(audio, threshold_rms=0.018, sample_rate=sample_rate)
+    audio = noise_gate(audio, threshold_rms=0.007, sample_rate=sample_rate)  # v2.8.2
     return bytes(audio)  # type: ignore[arg-type]
 
 
@@ -455,15 +455,15 @@ class VADConfig:
     """VAD tuning; defaults for a noisy room + PC mic (see module doc)."""
     sample_rate: int = SAMPLE_RATE
     frame_ms: float = 30.0
-    threshold_factor: float = 2.0  # v2.7.9: quiet/far speech counts (fan noise still rejected)     # threshold = floor*factor + min_rms
-    min_rms: float = 0.007  # v2.7.9: softer voice still heard
+    threshold_factor: float = 1.35  # v2.8.2: much lower — normal voice, no shouting
+    min_rms: float = 0.0012  # v2.8.2: far/soft voice RMS ~0.002 still counts
     hangover_ms: float = 600.0   # v2.7.5: was 300 - cut word tails
-    min_speech_ms: float = 180.0  # v2.7.9: short 'হ্যাঁ/না' kept
+    min_speech_ms: float = 120.0  # v2.8.2: soft short words kept
     end_silence_ms: float = 1600.0  # v2.7.5: was 900 - mic cut early, rest missed
     max_utterance_s: float = 20.0
     noise_ema_alpha: float = 0.05
-    candidate_gap_ms: float = 350.0   # pause tolerated while confirming
-    initial_noise_floor: float = 0.004
+    candidate_gap_ms: float = 600.0   # v2.8.2: soft speech dips tolerated
+    initial_noise_floor: float = 0.0012  # v2.8.2 auto-calibrates from room
 
     @classmethod
     def from_env(cls) -> "VADConfig":
@@ -526,6 +526,9 @@ class VoiceActivityDetector:
         self._utterance_ms = 0.0
         self._silence_ms = 0.0
         self._in_utterance = False
+        self._quiet_levels = []      # v2.8.2 auto-calibration window
+        self._utt_levels = []
+        self.calibrated = False
 
     # -- introspection -------------------------------------------------
     @property
@@ -585,9 +588,22 @@ class VoiceActivityDetector:
                 else:
                     self.state = CANDIDATE
             else:
-                # Adapt the floor to the room (EMA) during silence.
-                alpha = cfg.noise_ema_alpha
-                self.noise_floor += alpha * (level - self.noise_floor)
+                # v2.8.2 auto-calibrate: floor follows the QUIET
+                # percentile of recent room sound, falls fast, rises
+                # very slowly — a loud burst/fan can no longer raise
+                # the bar so only shouting gets heard.
+                self._quiet_levels.append(level)
+                del self._quiet_levels[:-120]
+                if len(self._quiet_levels) >= 20:
+                    ordered = sorted(self._quiet_levels)
+                    quiet = ordered[len(ordered) // 4]
+                    self.calibrated = True
+                    alpha = 0.25 if quiet < self.noise_floor else 0.015
+                    self.noise_floor += alpha * (quiet - self.noise_floor)
+                else:
+                    alpha = 0.25 if level < self.noise_floor else 0.015
+                    self.noise_floor += alpha * (level - self.noise_floor)
+                self.noise_floor = max(0.0003, min(0.03, self.noise_floor))
                 if self._candidate_ms > 0:
                     self._candidate_gap_ms += duration_ms
                     if self._candidate_gap_ms > cfg.candidate_gap_ms:
@@ -603,6 +619,20 @@ class VoiceActivityDetector:
 
         # Inside a confirmed utterance.
         self._utterance_ms += duration_ms
+        self._utt_levels.append(level)
+        # v2.8.2 steady-noise (fan) rejection: >2.5 s at a near-
+        # constant level is a fan, not speech (speech level varies).
+        # Learn it as the floor and stop, so the low threshold does
+        # not false-trigger forever in a noisy room.
+        if len(self._utt_levels) >= 84:
+            recent = self._utt_levels[-84:]
+            mean = sum(recent) / len(recent)
+            if mean > 0:
+                var = sum((v - mean) ** 2 for v in recent) / len(recent)
+                if var ** 0.5 / mean < 0.10:
+                    self.noise_floor = max(self.noise_floor, mean * 0.9)
+                    self._utt_levels = []
+                    return self._end_utterance("noise_rejected")
         if loud:
             self._silence_ms = 0.0
             self.state = SPEECH
@@ -617,6 +647,7 @@ class VoiceActivityDetector:
         return self.state
 
     def _end_utterance(self, event: str) -> str:
+        self._utt_levels = []
         self._in_utterance = False
         self._utterance_ms = 0.0
         self._silence_ms = 0.0
@@ -645,12 +676,13 @@ class FrameProcessor:
 
     def __init__(self, vad: Optional[VoiceActivityDetector] = None,
                  sample_rate: int = SAMPLE_RATE, cutoff_hz: float = 80.0,
-                 target_rms: float = 0.12):
+                 target_rms: float = 0.16):
         self.vad = vad or VoiceActivityDetector(
             config=VADConfig.from_env(), sample_rate=sample_rate)
         self.sample_rate = sample_rate
         self._high_pass = StreamingHighPass(cutoff_hz, sample_rate)
         self._agc = StreamingAGC(target_rms=target_rms)
+        self._input_gain = 4.0  # v2.8.2 pre-gain BEFORE VAD (was: AGC only after detection, soft voice never triggered)
 
     def reset(self) -> None:
         self.vad.reset()
@@ -663,10 +695,18 @@ class FrameProcessor:
 
     def process(self, frame: AudioLike) -> Tuple[object, str]:
         filtered = self._high_pass.process(frame)
-        state = self.vad.process_frame(filtered)  # type: ignore[arg-type]
+        # v2.8.2 auto-calibrated input gain: quiet mic/room -> up to
+        # x14 before detection; noisy room -> back toward x1.  VAD
+        # floor is measured on the gained signal, so its threshold
+        # scales with the room while soft speech is lifted to STT.
+        floor = max(self.vad.noise_floor, 0.0006)
+        desired = max(1.0, min(14.0, 0.006 / floor))
+        self._input_gain += 0.05 * (desired - self._input_gain)
+        gained = [max(-0.98, min(0.98, v * self._input_gain))
+                  for v in to_floats(filtered)]  # type: ignore[arg-type]
+        state = self.vad.process_frame(gained)
         speech = state in (CANDIDATE, SPEECH, HANGOVER)
         if not speech:
-            # Gate silence down hard; AGC gain is held, not adapted.
-            values = [v * 0.08 for v in to_floats(filtered)]  # type: ignore[arg-type]
+            values = [v * 0.3 for v in gained]  # keep soft onsets in pre-roll
             return _restore(frame, values), state
-        return self._agc.process(filtered, is_speech=True), state  # type: ignore[arg-type]
+        return self._agc.process(gained, is_speech=True), state

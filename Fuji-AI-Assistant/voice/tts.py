@@ -71,14 +71,16 @@ _EMOTION_WORDS = {
 }
 _EMOTION_PROSODY = {
     #            pitch  rate  volume   (relative, human range)
-    "sad":     (-3,    -2,   -8),    # নরম, ধীর, আস্তে
-    "love":    (+2,    -1,   -5),    # মিষ্টি, কোমল
-    "happy":   (+3,    +2,   +2),    # উজ্জ্বল, প্রাণবন্ত
-    "excited": (+5,    +4,   +5),
-    "worried": (-1,    +1,   -2),
-    "sleepy":  (-2,    -3,   -10),   # ঘুমঘুম নরম
-    "question": (+2,    0,    -3),
-    "neutral": (0,     0,    -4),    # সবসময় একটু নরম/মিষ্টি
+    # v2.8.2 medium, clearly audible volume (proactive speech too):
+    # soft feelings stay soft in tone, never too quiet to hear.
+    "sad":     (-3,    -2,   -1),
+    "love":    (+2,    -1,   +3),
+    "happy":   (+3,    +2,   +8),
+    "excited": (+5,    +4,   +12),
+    "worried": (-1,    +1,   +5),
+    "sleepy":  (-2,    -3,   -3),
+    "question": (+2,    0,    +5),
+    "neutral": (0,     0,    +6),    # medium audible default
 }
 
 
@@ -391,7 +393,7 @@ class TextToSpeech:
         # natural279: old cached clips were slow/broken shades —
         # never reuse them for the natural voice.
         key = hashlib.sha256(
-            f"sweet280|{self.voice}|{self.pitch}|{self.rate}|{text}"
+            f"medium282|{self.voice}|{self.pitch}|{self.rate}|{text}"  # v2.8.2 louder cache
             .encode()
         ).hexdigest()[:32]
         # স্থায়ী cache (Documents/Ayesha-Data) — PC বন্ধ/চালু
@@ -434,10 +436,10 @@ class TextToSpeech:
         pitch, rate_pct, vol_pct = emotion_prosody(
             self.pitch, rate_pct, text)
         attempts = [(self.voice, pitch, rate_pct, vol_pct),
-                    (self.voice, NATURAL_PITCH, NATURAL_RATE, -4)]
+                    (self.voice, NATURAL_PITCH, NATURAL_RATE, +6)]
         for alt in self._FEMALE_FALLBACKS:
             if alt != self.voice:
-                attempts.append((alt, NATURAL_PITCH, NATURAL_RATE, -4))
+                attempts.append((alt, NATURAL_PITCH, NATURAL_RATE, +6))
         last_exc = None
         for voice, pitch, rate, vol in attempts:
             try:
@@ -677,8 +679,8 @@ class TextToSpeech:
             # v2.7.9: offline voice also at normal human pace.
             engine.setProperty(
                 "rate", max(155, min(180, self.rate or 168)))
-            if self.volume is not None:
-                engine.setProperty("volume", max(0.0, min(1.0, self.volume)))
+            engine.setProperty("volume", max(0.0, min(1.0,
+                self.volume if self.volume is not None else 0.85)))  # v2.8.2 medium audible
             engine.say(text)
             engine.runAndWait()
             engine.stop()

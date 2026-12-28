@@ -445,8 +445,8 @@ class SpeechToText:
         recognizer.dynamic_energy_threshold = True
         recognizer.pause_threshold = 1.6  # v2.7.5: was 0.9, cut mid-sentence
         recognizer.phrase_threshold = 0.15  # v2.7.9: short words count
-        recognizer.energy_threshold = 220  # v2.7.9: quieter voice heard
-        recognizer.dynamic_energy_ratio = 1.4
+        recognizer.energy_threshold = 55  # v2.8.2: normal soft voice, no shouting
+        recognizer.dynamic_energy_ratio = 1.12
         recognizer.non_speaking_duration = 0.8  # keep word tails
 
     def _google_attempts(self, recognizer, audio, retries: int) -> str:
@@ -489,7 +489,11 @@ class SpeechToText:
                 "pip install PyAudio")
         try:
             with microphone as source:
-                recognizer.adjust_for_ambient_noise(source, duration=0.25)  # v2.7.9: less of his first words eaten
+                recognizer.adjust_for_ambient_noise(source, duration=0.15)
+                # v2.8.2: ambient adjust must not raise the bar back
+                # to shouting level — cap it low (auto-calibrate).
+                recognizer.energy_threshold = min(
+                    float(recognizer.energy_threshold), 85.0)
                 audio = recognizer.listen(
                     source, timeout=timeout,
                     phrase_time_limit=phrase_time_limit)
@@ -651,7 +655,7 @@ class SpeechToText:
             "condition_on_previous_text": False,
         }
         if vad_filter:
-            kwargs["vad_parameters"] = {"min_silence_duration_ms": 700, "threshold": 0.35, "speech_pad_ms": 300}  # v2.7.9: quiet speech + word tails
+            kwargs["vad_parameters"] = {"min_silence_duration_ms": 700, "threshold": 0.18, "speech_pad_ms": 400}  # v2.8.2 soft/far
         return kwargs
 
     def _collect_whisper(self, segments) -> str:

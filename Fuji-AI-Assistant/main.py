@@ -51,6 +51,7 @@ def load_settings() -> dict:
         "proactive": True,
         "screen_monitor": True,  # 👁️ সবসময় স্ক্রিন দেখা (কম GPU)
         "desktop_mate": True,  # 🪟 Desktop Mate: নিজে বসে/ঘোরে/পড়ে
+        "avatar_3d": True,  # v2.8.2 আসল 3D মডেল (flat ছবি নয়)
     }
     path = BASE_DIR / "ayesha_settings.json"
     try:
@@ -77,6 +78,8 @@ def load_settings() -> dict:
             settings["screen_monitor"] = bool(data["screen_monitor"])
         if "desktop_mate" in data:
             settings["desktop_mate"] = bool(data["desktop_mate"])
+        if "avatar_3d" in data:
+            settings["avatar_3d"] = bool(data["avatar_3d"])
         # v2.8.0: আগের ডিফল্ট কণ্ঠ থাকলে মিষ্টি নরমটায় যাবে
         # (নিজে বেছে নেওয়া অন্য কণ্ঠ বদলাবে না)।
         if settings.get("tts_voice_key") == "natural_ayesha":
@@ -1426,15 +1429,26 @@ class AyeshaApp:
         if not self.settings["floating_avatar"]:
             return
         try:
-            if os.environ.get("AYESHA_AVATAR_3D", "").strip() in {"1", "true", "yes"}:
-                from ui.vrm_avatar.launcher import VRMAvatar
-                vrm = VRMAvatar(size=360, parent=self.app)
-                available, reason = vrm.is_available()
-                if available:
-                    self.avatar = vrm
-                    self.avatar.show()
-                    return
-                logger.warning("3D VRM unavailable (%s); using 2D sprite", reason)
+            # v2.8.2: true 3D by default (original built-in model,
+            # Desktop Mate style). AYESHA_AVATAR_3D=0 -> sprite.
+            want_3d = bool(self.settings.get("avatar_3d", True))
+            env3d = os.environ.get("AYESHA_AVATAR_3D", "").strip().lower()
+            if env3d in {"0", "false", "no"}:
+                want_3d = False
+            if want_3d:
+                try:
+                    import webview  # noqa: F401  transparent 3D window
+                    from ui.vrm_avatar.launcher import VRMAvatar
+                    vrm = VRMAvatar(size=360, parent=self.app)
+                    available, reason = vrm.is_available()
+                    if available:
+                        self.avatar = vrm
+                        self.avatar.show()
+                        return
+                    logger.warning("3D unavailable (%s); sprite", reason)
+                except Exception as exc:
+                    logger.warning("3D window unavailable (%s); sprite "
+                                   "until pywebview installs", exc)
             from ui.floating_avatar import FloatingAvatar
             try:
                 self.avatar = FloatingAvatar(

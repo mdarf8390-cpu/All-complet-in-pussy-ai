@@ -253,7 +253,13 @@ def is_available(model_path=None, env=None) -> Tuple[bool, str]:
         return False, "VRM viewer page missing: {}".format(_VIEWER_PATH)
     resolved = resolve_model_path(model_path, env=env)
     if resolved is None:
-        return False, _missing_reason(model_path, env=env)
+        env = os.environ if env is None else env
+        if model_path or (env.get(MODEL_ENV_VAR) or "").strip():
+            return False, _missing_reason(model_path, env=env)
+        # v2.8.2: original built-in TRUE 3D model (procedural
+        # geometry in viewer.html) — no .vrm file needed any more.
+        # A user .vrm, if present, still upgrades/replaces it.
+        return True, "builtin-original-3d"
     return True, str(resolved)
 
 
@@ -371,8 +377,10 @@ class VRMAvatar:
             target=self._server.serve_forever,
             name="ayesha-vrm-http", daemon=True)
         self._server_thread.start()
-        self.url = "http://127.0.0.1:{}/viewer.html?model={}".format(
-            actual_port, quote("/model.vrm", safe=""))
+        query = ("model=" + quote("/model.vrm", safe="")
+                 if self.model_path else "builtin=1")
+        self.url = "http://127.0.0.1:{}/viewer.html?{}".format(
+            actual_port, query)
         logger.info("VRM avatar serving at %s", self.url)
         return self.url
 
