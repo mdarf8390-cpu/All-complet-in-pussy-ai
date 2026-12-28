@@ -45,5 +45,12 @@
         "font_size": 12,
         "button_height": 40,
         "padding": 15
-    }
+    },
+    "tts_voice": "bn-BD-NabanitaNeural",
+    "tts_voice_key": "natural_ayesha",
+    "tts_pitch": 6,
+    "tts_rate_percent": 6,
+    "avatar_variant": "kimono",
+    "avatar_opacity": 1.0,
+    "proactive": true
 }

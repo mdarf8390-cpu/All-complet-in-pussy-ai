@@ -150,7 +150,7 @@ def frame_rms(frame: AudioLike) -> float:
     return rms(frame)
 
 
-def has_speech_energy(data: AudioLike, min_rms: float = 0.008) -> bool:
+def has_speech_energy(data: AudioLike, min_rms: float = 0.005) -> bool:
     """True if *data* contains more than room silence.
 
     Used to decide whether an empty/low-confidence transcript is worth
@@ -173,8 +173,8 @@ def has_speech_energy(data: AudioLike, min_rms: float = 0.008) -> bool:
 # AGC (automatic gain control) with limiter
 # --------------------------------------------------------------------------
 
-def apply_agc(data: AudioLike, target_rms: float = 0.12,
-              max_gain: float = 16.0, min_gain: float = 0.25,
+def apply_agc(data: AudioLike, target_rms: float = 0.14,
+              max_gain: float = 24.0, min_gain: float = 0.25,
               limiter_peak: float = 0.95):
     """Normalise level toward *target_rms*, never clipping.
 
@@ -220,7 +220,7 @@ class StreamingAGC:
     limiter still applies instantly to every frame.
     """
 
-    def __init__(self, target_rms: float = 0.12, max_gain: float = 16.0,
+    def __init__(self, target_rms: float = 0.14, max_gain: float = 24.0,
                  limiter_peak: float = 0.95, adapt: float = 0.08):
         self.target_rms = target_rms
         self.max_gain = max_gain
@@ -455,10 +455,10 @@ class VADConfig:
     """VAD tuning; defaults for a noisy room + PC mic (see module doc)."""
     sample_rate: int = SAMPLE_RATE
     frame_ms: float = 30.0
-    threshold_factor: float = 2.2     # threshold = floor*factor + min_rms
-    min_rms: float = 0.010
+    threshold_factor: float = 2.0  # v2.7.9: quiet/far speech counts (fan noise still rejected)     # threshold = floor*factor + min_rms
+    min_rms: float = 0.007  # v2.7.9: softer voice still heard
     hangover_ms: float = 600.0   # v2.7.5: was 300 - cut word tails
-    min_speech_ms: float = 250.0
+    min_speech_ms: float = 180.0  # v2.7.9: short 'হ্যাঁ/না' kept
     end_silence_ms: float = 1600.0  # v2.7.5: was 900 - mic cut early, rest missed
     max_utterance_s: float = 20.0
     noise_ema_alpha: float = 0.05

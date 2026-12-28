@@ -13,12 +13,12 @@ class EmojiStripTest(unittest.TestCase):
     def test_emoji_name_never_spoken(self):
         self.assertEqual(
             _clean_for_speech("হ্যালো 😁 আমি আয়েশা 🎙️✨"),
-            "হ্যালো আমি আয়েশা")
+            "হ্যালো আমি আয়েশা।")  # v2.7.9 natural landing
         self.assertEqual(_clean_for_speech("😀😀"), "")
         self.assertEqual(
-            _clean_for_speech("ভালো আছি :smile: ❤️"), "ভালো আছি")
+            _clean_for_speech("ভালো আছি :smile: ❤️"), "ভালো আছি।")
         self.assertEqual(
-            _clean_for_speech("**গান** বাজাও 🎵"), "গান বাজাও")
+            _clean_for_speech("**গান** বাজাও 🎵"), "গান বাজাও।")
 
     def test_exact_text_kept(self):
         text = "আজ সোমবার। তুমি কেমন আছো?"
@@ -45,7 +45,7 @@ class FemaleVoiceTest(unittest.TestCase):
                                 "Communicate": FakeCommunicate})}):
                 asyncio.run(tts._edge_synthesize("হ্যালো 😁", path))
             self.assertTrue(os.path.getsize(path) > 200)
-        self.assertEqual(seen[0], ("হ্যালো", "bn-BD-NabanitaNeural"))
+        self.assertEqual(seen[0], ("হ্যালো।", "bn-BD-NabanitaNeural"))
 
     def test_playback_failure_reaches_fallback(self):
         tts = TextToSpeech()

@@ -44,7 +44,30 @@ from typing import Callable, Optional
 
 logger = logging.getLogger("AYESHA_VOICE")
 
-__all__ = ["TextToSpeech", "tts", "_clean_for_speech"]
+__all__ = ["TextToSpeech", "tts", "_clean_for_speech",
+           "_naturalize_for_speech", "natural_pitch_rate"]
+
+# v2.7.9 natural human speech (Muse-like): normal pace, natural
+# pauses and intonation, short natural sentences — never slow,
+# drawn-out or broken.  Whatever the sliders/settings say, the
+# effective voice stays inside the human range below.
+NATURAL_PITCH_MIN, NATURAL_PITCH_MAX = -10, 16    # Hz offset
+NATURAL_RATE_MIN, NATURAL_RATE_MAX = 2, 12        # % faster than base
+NATURAL_PITCH, NATURAL_RATE = 6, 6                # default shade
+
+
+def natural_pitch_rate(pitch, rate_percent):
+    """Clamp pitch/rate into the natural human range."""
+    try:
+        pitch = int(pitch)
+    except (TypeError, ValueError):
+        pitch = NATURAL_PITCH
+    try:
+        rate_percent = int(rate_percent)
+    except (TypeError, ValueError):
+        rate_percent = NATURAL_RATE
+    return (max(NATURAL_PITCH_MIN, min(NATURAL_PITCH_MAX, pitch)),
+            max(NATURAL_RATE_MIN, min(NATURAL_RATE_MAX, rate_percent)))
 
 DEFAULT_VOICE = "bn-BD-NabanitaNeural"
 
@@ -71,6 +94,11 @@ class TextToSpeech:
         self._speaking = threading.Event()
         self._generation = 0    # bumped by stop() to drop queued items
         self._mci_alias = None  # Windows MCI alias while playing
+        # v2.7.9 barge-in/echo: what she is saying right now.
+        self.current_text = ""
+        self.speaking_since = 0.0
+        self.last_spoken_text = ""
+        self.last_spoken_at = 0.0
 
     # ------------------------------------------------------------------ API
     def speak(self, text: str, on_start: Optional[Callable[[], None]] = None,
@@ -135,6 +163,7 @@ class TextToSpeech:
 
         def producer():
             first = True
+            buffer = ""
             try:
                 for sentence in sentences:
                     if generation != self._generation:
@@ -145,9 +174,20 @@ class TextToSpeech:
                     sentence = (sentence or "").strip()
                     if not sentence:
                         continue
-                    self.speak(sentence,
+                    # v2.7.9: tiny fragments ("আচ্ছা।" "হুম।") merge
+                    # with the next sentence — speaking each fragment
+                    # as its own clip is what sounded broken.
+                    buffer = (buffer + " " + sentence).strip() \
+                        if buffer else sentence
+                    if len(buffer) < 28:
+                        continue
+                    self.speak(buffer,
                                on_start=on_start if first else None)
+                    buffer = ""
                     first = False
+                if buffer:
+                    self.speak(buffer,
+                               on_start=on_start if first else None)
             except Exception:
                 logger.exception("speak_stream producer failed")
             finally:
@@ -228,6 +268,8 @@ class TextToSpeech:
                     result["ok"] = False  # dropped by stop()
                 else:
                     self._speaking.set()
+                    self.current_text = text
+                    self.speaking_since = time.time()
                     # মুখ শুধু আসল শব্দ বাজার মুহূর্তে নড়বে:
                     # on_start এখানে নয় (তৈরির সময় চুপ থাকে),
                     # _speak_now বাজানোর ঠিক আগে ডাকবে।
@@ -237,6 +279,10 @@ class TextToSpeech:
                 logger.exception("TTS failed for %r", text[:60])
                 result["ok"] = False
             finally:
+                if text:
+                    self.last_spoken_text = text
+                    self.last_spoken_at = time.time()
+                self.current_text = ""
                 self._speaking.clear()
                 _safe_call(on_done)
                 done.set()
@@ -295,8 +341,11 @@ class TextToSpeech:
                          daemon=True).start()
 
     def _cache_path(self, text: str) -> str:
+        # natural279: old cached clips were slow/broken shades —
+        # never reuse them for the natural voice.
         key = hashlib.sha256(
-            f"{self.voice}|{self.pitch}|{self.rate}|{text}".encode()
+            f"natural279|{self.voice}|{self.pitch}|{self.rate}|{text}"
+            .encode()
         ).hexdigest()[:32]
         # স্থায়ী cache (Documents/Ayesha-Data) — PC বন্ধ/চালু
         # হলেও তৈরি কণ্ঠ থাকে, প্রতিবার নতুন করে নামে না।
@@ -328,15 +377,17 @@ class TextToSpeech:
         text = _clean_for_speech(text)
         if not text:
             raise ValueError("nothing to speak after emoji strip")
-        rate_pct = 0
+        # v2.7.9: normal human pace + pitch, whatever old saved
+        # settings/sliders say (35 Hz chipmunk / -20% slow are gone).
+        rate_pct = NATURAL_RATE
         if self.rate is not None:
-            rate_pct = max(-50, min(100,
-                                    round((self.rate - 150) / 1.5)))
-        attempts = [(self.voice, self.pitch or 0, rate_pct),
-                    (self.voice, 0, 0)]
+            rate_pct = round((self.rate - 150) / 1.5)
+        pitch, rate_pct = natural_pitch_rate(self.pitch, rate_pct)
+        attempts = [(self.voice, pitch, rate_pct),
+                    (self.voice, NATURAL_PITCH, NATURAL_RATE)]
         for alt in self._FEMALE_FALLBACKS:
             if alt != self.voice:
-                attempts.append((alt, 0, 0))
+                attempts.append((alt, NATURAL_PITCH, NATURAL_RATE))
         last_exc = None
         for voice, pitch, rate in attempts:
             try:
@@ -373,9 +424,10 @@ class TextToSpeech:
 
     def _synthesize_cached(self, text: str):
         """MP3 path (cache-সহ); সব online ব্যর্থ হলে None।
-        v2.7.4 hedged race: Edge মেয়েলি কণ্ঠ আগে শুরু, ০.৬
-        সেকেন্ডে না এলে Google বাংলা মেয়েলি কণ্ঠও সমান্তরালে
-        শুরু — যে আগে তৈরি, সেটাই সঙ্গে সঙ্গে বাজবে।"""
+        v2.7.9: একই মেয়েলি neural কণ্ঠেই পুরো উত্তর — আগে
+        Edge/Google race-এ মাঝপথে কণ্ঠ বদলে যেত, সেটাই ভাঙা
+        শোনাত। Google শুধু Edge পুরোপুরি ব্যর্থ হলেই। গতি
+        থাকে prefetch + স্থায়ী cache থেকে।"""
         text = _clean_for_speech(text)
         if not text:
             return None
@@ -385,56 +437,32 @@ class TextToSpeech:
                 return path
         except OSError:
             pass
-        import queue as _queue
-        done: "_queue.Queue" = _queue.Queue()
+        try:
+            from core.connectivity import is_offline
+            if is_offline():
+                return None  # v2.7.9: pyttsx3 offline voice, no wait
+        except Exception:
+            pass
         stamp = f"{threading.get_ident()}.{int(time.time()*1000)}"
-
-        def run(name, make):
+        for name, make in (
+                ("edge", lambda tmp: asyncio.run(
+                    self._edge_synthesize(text, tmp))),
+                ("gtts", lambda tmp: self._synthesize_gtts(text, tmp))):
             tmp = path + f".{stamp}.{name}.tmp"
             try:
                 make(tmp)
                 if os.path.getsize(tmp) > 200:
-                    done.put(tmp)
-                    return
+                    try:
+                        os.replace(tmp, path)
+                        return path
+                    except OSError:
+                        return tmp
             except Exception as exc:
                 logger.warning("TTS %s failed (%s)", name, exc)
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
-            done.put(None)
-
-        threading.Thread(
-            target=run, daemon=True, name="ayesha-tts-edge",
-            args=("edge", lambda tmp: asyncio.run(
-                self._edge_synthesize(text, tmp)))).start()
-        finished = 0
-        hedged = False
-        while finished < (2 if hedged else 1):
-            try:
-                tmp = done.get(timeout=0.35 if not hedged else 8)
-            except Exception:
-                if not hedged:
-                    hedged = True
-                    threading.Thread(
-                        target=run, daemon=True, name="ayesha-tts-gtts",
-                        args=("gtts", lambda t: self._synthesize_gtts(
-                            text, t))).start()
-                    continue
-                break
-            finished += 1
-            if tmp:
-                try:
-                    os.replace(tmp, path)
-                    return path
-                except OSError:
-                    return tmp
-            if not hedged:
-                hedged = True
-                threading.Thread(
-                    target=run, daemon=True, name="ayesha-tts-gtts",
-                    args=("gtts", lambda t: self._synthesize_gtts(
-                        text, t))).start()
         return None
 
     def _play_file(self, path: str) -> bool:
@@ -596,8 +624,9 @@ class TextToSpeech:
                     engine.setProperty("voice", best.id)
             except Exception:
                 pass
-            if self.rate is not None:
-                engine.setProperty("rate", self.rate)
+            # v2.7.9: offline voice also at normal human pace.
+            engine.setProperty(
+                "rate", max(155, min(180, self.rate or 168)))
             if self.volume is not None:
                 engine.setProperty("volume", max(0.0, min(1.0, self.volume)))
             engine.say(text)
@@ -648,6 +677,28 @@ _EMOJI_RE = re.compile(
 _SHORTCODE_RE = re.compile(r":[a-z0-9_+\-]{2,32}:", re.IGNORECASE)
 
 
+def _naturalize_for_speech(text: str) -> str:
+    """v2.7.9 spoken shaping: natural pauses + intonation.
+
+    Line breaks/bullets become sentence pauses, ellipses become a
+    short comma pause, run-on punctuation collapses, and a missing
+    final stop is added so the voice lands the sentence like a
+    person instead of trailing off or stopping dead mid-thought.
+    Questions keep "?" so intonation rises naturally."""
+    text = str(text or "")
+    text = re.sub(r"(?m)^\s*(?:[-*•·]|\d+[.)])\s+", "", text)
+    text = re.sub(r"\s*\n+\s*", "। ", text)
+    text = text.replace("...", ", ").replace("…", ", ")
+    text = re.sub(r"([।.!?])\1+", r"\1", text)
+    text = re.sub(r"\s*,\s*", ", ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"\s+([।.!?,;:])", r"\1", text)
+    text = text.strip(" \t\r\n-–—,;:")
+    if text and text[-1] not in "।.!?":
+        text += "।"
+    return text
+
+
 def _clean_for_speech(text) -> str:
     """কণ্ঠের জন্য লেখা হুবহু রাখি, শুধু emoji/symbol বাদ দিই —
     যাতে "grinning face with smiling eyes"-এর মতো emoji-র নাম
@@ -655,9 +706,7 @@ def _clean_for_speech(text) -> str:
     text = _SHORTCODE_RE.sub(" ", str(text or ""))
     text = _EMOJI_RE.sub(" ", text)
     text = re.sub(r"[*_`#>~|]+", " ", text)
-    text = re.sub(r"\s+", " ", text)
-    text = re.sub(r"\s+([।.!?,;:])", r"\1", text)
-    return text.strip(" \t\r\n-–—")
+    return _naturalize_for_speech(text)
 
 
 def _split_chunks(text: str, first_max: int = 170,

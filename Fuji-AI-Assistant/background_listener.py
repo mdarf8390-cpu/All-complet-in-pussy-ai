@@ -103,6 +103,7 @@ class WakeWordListener:
     def __init__(self, on_command: Callable[[str], None], stt=None, tts=None,
                  wake_words: Optional[Iterable[str]] = None,
                  on_state_change: Optional[StateCallback] = None,
+                 on_barge_in=None,
                  prompt: Optional[str] = None,
                  command_timeout: float = 8.0,
                  phrase_time_limit: float = 15.0,
@@ -110,6 +111,7 @@ class WakeWordListener:
         if not callable(on_command):
             raise TypeError("on_command must be callable")
         self.on_command = on_command
+        self.on_barge_in = on_barge_in  # v2.7.9: stop her mid-speech
         self._stt = stt
         self._tts = tts
         self.wake_words = list(wake_words) if wake_words is not None else None
@@ -303,6 +305,10 @@ class WakeWordListener:
                 else:
                     # Phrase path: STT (offline local, or Google only if
                     # explicitly configured) -> text wake-word check.
+                    try:
+                        self.stt.on_speech_activity = self.on_barge_in
+                    except Exception:
+                        pass
                     text = self.stt.listen_once(
                         timeout=5, phrase_time_limit=self.phrase_time_limit)
                     if getattr(self.stt, "last_speaker_rejected", False):

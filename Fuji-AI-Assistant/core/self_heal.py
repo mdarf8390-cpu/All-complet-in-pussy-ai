@@ -33,14 +33,14 @@ REQUIRED = {  # pip নাম -> import নাম
     "SpeechRecognition": "speech_recognition", "PyAudio": "pyaudio",
     "requests": "requests", "pyttsx3": "pyttsx3", "psutil": "psutil",
     "pyautogui": "pyautogui", "pyperclip": "pyperclip",
-    "pygetwindow": "pygetwindow",
+    "pygetwindow": "pygetwindow", "faster-whisper": "faster_whisper",
 }
 
 DEFAULT_SETTINGS = {
     "character_name": "Ayesha", "character_size": 220,
     "voice_enabled": True, "theme": "dark", "language": "bengali",
-    "tts_voice": "bn-BD-NabanitaNeural", "tts_voice_key": "cute_ayesha",
-    "tts_pitch": 18, "tts_rate_percent": 12,
+    "tts_voice": "bn-BD-NabanitaNeural", "tts_voice_key": "natural_ayesha",
+    "tts_pitch": 6, "tts_rate_percent": 6,
     "avatar_variant": "kimono", "avatar_opacity": 1.0,
     "proactive": True,
     "features": {"floating_avatar": True, "voice_output": True,

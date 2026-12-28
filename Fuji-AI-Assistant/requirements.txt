@@ -13,6 +13,7 @@ PyAudio                # microphone input for SpeechRecognition
                        # try: pip install pipwin && pipwin install pyaudio
 requests               # Ollama + cloud plugin HTTP calls
 pyttsx3                # offline TTS fallback
+faster-whisper         # offline Bangla STT (model downloads once, then offline)
 psutil                 # media/process detection
 pyautogui              # keyboard/mouse automation (services/, automation/)
 pyperclip              # clipboard (services/, automation/)

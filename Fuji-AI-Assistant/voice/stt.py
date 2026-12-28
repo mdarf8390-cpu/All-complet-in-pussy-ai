@@ -158,6 +158,9 @@ class SpeechToText:
         self._vosk_model = None
 
     # ------------------------------------------------------------------ API
+    # v2.7.9 barge-in hook (set by listener): fn(recent_pcm_bytes)
+    on_speech_activity = None
+
     def listen_once(self, timeout: float = 5, phrase_time_limit: float = 10,
                     max_retries: Optional[int] = None) -> str:
         """Record one phrase from the microphone and transcribe it.
@@ -180,7 +183,34 @@ class SpeechToText:
             raise _err("ভয়েস ইনপুট বন্ধ আছে (AYESHA_STT_ENGINE=none)।",
                        "Voice input is disabled (AYESHA_STT_ENGINE=none).")
         if self.engine == "google":
-            return self._listen_google(timeout, phrase_time_limit, retries)
+            # v2.7.9 offline work: no internet -> local STT on this
+            # PC (faster-whisper/Vosk) automatically, if available.
+            try:
+                from core.connectivity import is_offline
+                if is_offline() and (_importable("faster_whisper")
+                                     or _importable("vosk")):
+                    pcm = self._record_pcm(timeout, phrase_time_limit)
+                    if not pcm:
+                        self.last_audio_rms = 0.0
+                        return ""
+                    return self._transcribe_pcm_with_retries(
+                        pcm, SAMPLE_RATE, retries)
+            except Exception:
+                pass
+            # v2.7.9: same VAD capture as offline (900 ms pre-roll,
+            # AGC, speaker gate, barge-in onset) then Google STT.
+            # Falls back to the classic recognizer capture if the
+            # frame pipeline is unavailable on this PC.
+            try:
+                pcm = self._record_pcm(timeout, phrase_time_limit)
+            except Exception:
+                return self._listen_google(timeout, phrase_time_limit,
+                                           retries)
+            if not pcm:
+                self.last_audio_rms = 0.0
+                return ""
+            return self._transcribe_pcm_with_retries(
+                pcm, SAMPLE_RATE, retries)
         self._offline_backend()  # fail fast with install guidance, pre-mic
         pcm = self._record_pcm(timeout, phrase_time_limit)
         if not pcm:
@@ -414,7 +444,9 @@ class SpeechToText:
         energy threshold so quiet speech in a noisy room still counts."""
         recognizer.dynamic_energy_threshold = True
         recognizer.pause_threshold = 1.6  # v2.7.5: was 0.9, cut mid-sentence
-        recognizer.phrase_threshold = 0.25
+        recognizer.phrase_threshold = 0.15  # v2.7.9: short words count
+        recognizer.energy_threshold = 220  # v2.7.9: quieter voice heard
+        recognizer.dynamic_energy_ratio = 1.4
         recognizer.non_speaking_duration = 0.8  # keep word tails
 
     def _google_attempts(self, recognizer, audio, retries: int) -> str:
@@ -457,7 +489,7 @@ class SpeechToText:
                 "pip install PyAudio")
         try:
             with microphone as source:
-                recognizer.adjust_for_ambient_noise(source, duration=0.4)
+                recognizer.adjust_for_ambient_noise(source, duration=0.25)  # v2.7.9: less of his first words eaten
                 audio = recognizer.listen(
                     source, timeout=timeout,
                     phrase_time_limit=phrase_time_limit)
@@ -525,7 +557,7 @@ class SpeechToText:
                        f"Could not open the microphone: {exc}")
         processor = FrameProcessor(sample_rate=SAMPLE_RATE)
         vad = processor.vad
-        pre_roll = deque(maxlen=20)       # 600 ms before speech onset (v2.7.5, was 300)
+        pre_roll = deque(maxlen=30)       # v2.7.9: 900 ms pre-roll, first word never clipped
         frames = []
         capturing = False
         deadline = time.monotonic() + timeout
@@ -549,6 +581,15 @@ class SpeechToText:
                         return b""
                     continue
                 frames.append(processed)
+                # v2.7.9 barge-in: report ongoing speech ~every
+                # 300 ms with the last ~1.2 s, while he is talking.
+                if (self.on_speech_activity is not None
+                        and len(frames) % 10 == 0
+                        and state in ("speech", "hangover")):
+                    try:
+                        self.on_speech_activity(b"".join(frames[-40:]))
+                    except Exception:
+                        pass
                 if vad.last_event == "candidate_rejected":
                     # Click/cough, not speech: discard, keep waiting.
                     capturing = False
@@ -566,6 +607,17 @@ class SpeechToText:
             stream.close()
             pa.terminate()
         return b"".join(frames)
+
+    def preload_offline(self) -> bool:
+        """Download/load the offline model while online, so it is
+        ready when the internet goes.  Safe no-op if unavailable."""
+        try:
+            if _importable("faster_whisper"):
+                self._load_whisper()
+                return True
+        except Exception:
+            pass
+        return False
 
     # faster-whisper -------------------------------------------------
     def _load_whisper(self):
@@ -599,7 +651,7 @@ class SpeechToText:
             "condition_on_previous_text": False,
         }
         if vad_filter:
-            kwargs["vad_parameters"] = {"min_silence_duration_ms": 900}
+            kwargs["vad_parameters"] = {"min_silence_duration_ms": 700, "threshold": 0.35, "speech_pad_ms": 300}  # v2.7.9: quiet speech + word tails
         return kwargs
 
     def _collect_whisper(self, segments) -> str:

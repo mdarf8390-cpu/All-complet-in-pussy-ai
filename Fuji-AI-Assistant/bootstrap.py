@@ -220,14 +220,15 @@ def ensure_ollama(assume_yes: bool) -> bool:
 
 
 def ensure_offline_stt(python: Path, assume_yes: bool) -> None:
-    say("[5/7] Offline বাংলা শোনা (ঐচ্ছিক) পরীক্ষা…")
+    say("[5/7] Offline বাংলা শোনা (ইন্টারনেট ছাড়াও চলবে)…")
     if _installed(python, "faster_whisper"):
-        say("  faster-whisper আছে। প্রথম ব্যবহারে মডেল নিজে নেমে যাবে")
-        say("  (AYESHA_WHISPER_MODEL, default 'small'; models/README.md দেখো)।")
+        say("  faster-whisper আছে। মডেল একবার নেমে গেলে পুরো offline।")
+    elif run([str(python), "-m", "pip", "install", "faster-whisper"]) == 0:
+        say("  faster-whisper ইনস্টল হলো। মডেল প্রথমবার নিজে নেমে যাবে,")
+        say("  তারপর ইন্টারনেট ছাড়াও আয়েশা শুনতে পারবে।")
     else:
-        say("  faster-whisper নেই — offline শোনা চলবে না, Google STT ব্যবহার হবে")
-        say("  (শুধু তুমি চালু করলে; কথা Google-এ যায়)। চাইলে:")
-        say("    pip install faster-whisper   তারপর AYESHA_STT_ENGINE=offline")
+        say("  faster-whisper ইনস্টল হলো না — online Google STT চলবে;")
+        say("  পরে আবার setup চালালেই নিজে চেষ্টা করবে।")
 
 
 def ensure_tesseract(assume_yes: bool) -> None:

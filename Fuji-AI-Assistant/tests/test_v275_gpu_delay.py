@@ -49,7 +49,7 @@ class GpuDelayTest(unittest.TestCase):
         chunks = _split_chunks("হ্যালো আরাফাত, আজ তোমার দিনটা কেমন যাচ্ছে বলো তো, আমি আছি।")
         self.assertLessEqual(len(chunks[0]), 170)  # v2.7.6 পুরো বাক্য, ভাঙা নয়
         src = (ROOT/"voice/tts.py").read_text(encoding="utf-8")
-        self.assertIn("timeout=0.35 if not hedged", src)
+        self.assertIn("natural279", src)  # v2.7.9 same-voice, no mid-answer switch
 
     def test_streamed_sentences_callback(self):
         src = (ROOT/"core/assistant.py").read_text(encoding="utf-8")
@@ -68,7 +68,7 @@ class MicEndpointTest(unittest.TestCase):
         self.assertGreaterEqual(cfg.hangover_ms, 500)
         src = (ROOT/"voice/stt.py").read_text(encoding="utf-8")
         self.assertIn("pause_threshold = 1.6", src)
-        self.assertIn("deque(maxlen=20)", src)  # 600ms pre-roll
+        self.assertIn("deque(maxlen=30)", src)  # v2.7.9 900ms pre-roll
 
 class SelfUpdateTest(unittest.TestCase):
     def test_safe_update_applies_and_backs_up(self):

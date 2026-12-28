@@ -43,9 +43,9 @@ def load_settings() -> dict:
         "listener_enabled": True,  # সবসময় শুনবে (বড় মাইক বাটন)
         "theme": "dark",
         "tts_voice": "bn-BD-NabanitaNeural",
-        "tts_voice_key": "cute_ayesha",
-        "tts_pitch": 35,
-        "tts_rate_percent": 8,
+        "tts_voice_key": "natural_ayesha",  # v2.7.9 স্বাভাবিক মানুষের মতো
+        "tts_pitch": 6,
+        "tts_rate_percent": 6,
         "avatar_variant": "kimono",
         "avatar_opacity": 1.0,
         "proactive": True,
@@ -74,6 +74,17 @@ def load_settings() -> dict:
             settings["floating_avatar"] = bool(data["floating_avatar"])
         if "screen_monitor" in data:
             settings["screen_monitor"] = bool(data["screen_monitor"])
+    except Exception:
+        pass
+    try:
+        # v2.7.9: saved choice stays, but pitch/rate always come
+        # from the natural catalog shade (old 35Hz/-slow values die).
+        from voice.voices import get_voice as _gv
+        _opt = _gv(settings.get("tts_voice_key", "")) or _gv("natural_ayesha")
+        settings["tts_voice_key"] = _opt.key
+        settings["tts_voice"] = _opt.edge_voice
+        settings["tts_pitch"] = _opt.pitch_hz
+        settings["tts_rate_percent"] = _opt.rate_percent
     except Exception:
         pass
     try:
@@ -120,6 +131,20 @@ class AyeshaApp:
             pass
         try:
             self.assistant.brain.warm_up()
+        except Exception:
+            pass
+        try:
+            # v2.7.9 offline: download/load offline STT model in
+            # the background while online, ready for no-internet.
+            def _preload_offline():
+                try:
+                    from core.connectivity import is_online
+                    if is_online() and self.listener is not None:
+                        self.listener.stt.preload_offline()
+                except Exception:
+                    pass
+            threading.Thread(target=_preload_offline, daemon=True,
+                             name="ayesha-offline-preload").start()
         except Exception:
             pass
         try:
@@ -189,6 +214,12 @@ class AyeshaApp:
     USER_BUBBLE = "#B4532A"; USER_NAME = "#FFD9C7"      # terracotta
     AYESHA_BUBBLE = "#26332E"; AYESHA_BORDER = "#3E5C4B"  # deep sage
     AYESHA_NAME = "#9FD3AE"
+    # v2.7.9 colourful emoji interface: static rainbow tints only
+    # (no gradient/animation redraw -> GPU stays low).
+    RAINBOW = ("#7C3AED", "#DB2777", "#EA580C", "#CA8A04",
+               "#16A34A", "#0891B2", "#2563EB", "#9333EA")
+    RAINBOW_TINT = ("#2E2440", "#3A2432", "#3A2A20", "#38331C",
+                    "#1E3328", "#1C3038", "#202C40", "#2E2440")
 
 
     def _build_ui(self):
@@ -243,22 +274,25 @@ class AyeshaApp:
             bt.pack(side="left")
             ctk.CTkLabel(bt, text="Ayesha", font=("Georgia", 24, "bold"),
                          text_color=self.TEXT).pack(anchor="w")
-            ctk.CTkLabel(bt, text="Ultra Advanced AI",
+            ctk.CTkLabel(bt, text="🌈 Ultra Advanced AI ✨",
                          font=("Segoe UI", 11),
                          text_color=self.MUTED).pack(anchor="w")
 
+            _nav_i = [0]
             def nav(text, cmd, accent=False):
+                tint = self.RAINBOW_TINT[_nav_i[0] % len(self.RAINBOW_TINT)]
+                _nav_i[0] += 1
                 b = ctk.CTkButton(
                     side, text=text, height=42, corner_radius=12,
                     anchor="w", font=("Segoe UI", 14, "bold" if accent else "normal"),
-                    fg_color=self.VIOLET_D if accent else "transparent",
-                    hover_color=self.VIOLET if accent else self.SURFACE2,
+                    fg_color=self.VIOLET_D if accent else tint,
+                    hover_color=self.VIOLET if accent else self.BORDER,
                     text_color="#FFFFFF" if accent else self.TEXT,
                     command=cmd)
                 b.pack(fill="x", padx=14, pady=3)
                 return b
 
-            nav("＋  নতুন চ্যাট", self._new_chat, accent=True)
+            nav("🆕  নতুন চ্যাট", self._new_chat, accent=True)
             self.connect_btn = nav("📱  ফোন কানেক্ট করো",
                                    self._show_phone_connect)
             nav("🧠  মেমোরি", self._open_memory)
@@ -278,11 +312,16 @@ class AyeshaApp:
                 scrollbar_button_hover_color=self.BORDER)
             panel.pack(fill="both", expand=True, padx=4, pady=(0, 4))
 
+            _sec_i = [0]
             def section(text):
-                ctk.CTkLabel(panel, text=text,
-                             font=("Segoe UI", 11, "bold"),
-                             text_color=self.CYAN).pack(
-                                 anchor="w", padx=16, pady=(14, 4))
+                color = self.RAINBOW[_sec_i[0] % len(self.RAINBOW)]
+                tint = self.RAINBOW_TINT[_sec_i[0] % len(self.RAINBOW_TINT)]
+                _sec_i[0] += 1
+                ctk.CTkLabel(panel, text=f"  {text}  ",
+                             font=("Segoe UI", 12, "bold"),
+                             text_color="#FFFFFF", fg_color=color,
+                             corner_radius=50).pack(
+                                 anchor="w", padx=12, pady=(16, 6))
 
             def switch(text, var, cmd, color=None):
                 ctk.CTkSwitch(panel, text=text, variable=var,
@@ -341,21 +380,42 @@ class AyeshaApp:
             self.voice_var = ctk.BooleanVar(value=self.voice_on)
             switch("🔊 কণ্ঠ (TTS) চালু", self.voice_var,
                    self._toggle_voice)
-            ctk.CTkLabel(panel,
-                         text="🎙️ কণ্ঠ বেছে নাও (১৬ মেয়েলি + ২ ছেলেলি)",
+            from voice.voices import female_voices, male_voices
+            ctk.CTkLabel(
+                panel,
+                text="👩 মেয়েলি কণ্ঠের মডেল — চোখের সামনে, টিপলেই বদলাবে",
+                font=("Segoe UI", 11, "bold"),
+                text_color=self.MUTED).pack(anchor="w", padx=16,
+                                             pady=(8, 2))
+            # v2.7.9: every female model is a visible row in the
+            # voice place (● = চলছে), tap = select + preview.
+            self.voice_choice = None
+            self.voice_row_btns = {}
+            for _i, _opt in enumerate(female_voices()):
+                _btn = ctk.CTkButton(
+                    panel, text=f"○  👩 {_opt.name_bn}",
+                    height=36, corner_radius=12, anchor="w",
+                    font=("Segoe UI", 12),
+                    fg_color=self.RAINBOW_TINT[_i % len(self.RAINBOW_TINT)],
+                    hover_color=self.BORDER,
+                    command=lambda o=_opt: self._select_voice_row(o))
+                _btn.pack(fill="x", padx=12, pady=2)
+                _btn._ayesha_tint = self.RAINBOW_TINT[_i % len(self.RAINBOW_TINT)]
+                self.voice_row_btns[_opt.key] = _btn
+            ctk.CTkLabel(panel, text="👨 ছেলেলি কণ্ঠ",
                          font=("Segoe UI", 11, "bold"),
                          text_color=self.MUTED).pack(anchor="w", padx=16,
                                                       pady=(8, 2))
-            from voice.voices import list_voices
-            self.voice_choice = ctk.CTkOptionMenu(
-                panel, values=[v.name_bn for v in list_voices()],
-                fg_color=self.SURFACE2, button_color=self.VIOLET_D,
-                button_hover_color=self.VIOLET, command=self._change_voice)
-            current = next((v.name_bn for v in list_voices()
-                            if v.key == self.settings["tts_voice_key"]),
-                           "কিউট আয়েশা")
-            self.voice_choice.set(current)
-            self.voice_choice.pack(fill="x", padx=12, pady=4)
+            for _opt in male_voices():
+                _btn = ctk.CTkButton(
+                    panel, text=f"○  👨 {_opt.name_bn}",
+                    height=36, corner_radius=12, anchor="w",
+                    font=("Segoe UI", 12),
+                    fg_color=self.SURFACE2, hover_color=self.BORDER,
+                    command=lambda o=_opt: self._select_voice_row(o))
+                _btn.pack(fill="x", padx=12, pady=2)
+                self.voice_row_btns[_opt.key] = _btn
+            self._refresh_voice_rows()
             vrow = ctk.CTkFrame(panel, fg_color="transparent")
             vrow.pack(fill="x", padx=12, pady=3)
             ctk.CTkButton(vrow, text="▶️ শুনে দেখো", height=36,
@@ -370,11 +430,11 @@ class AyeshaApp:
                           command=self._next_voice).pack(
                               side="left", fill="x", expand=True,
                               padx=(4, 0))
-            slider("⏩ কণ্ঠের গতি", -20, 40,
-                   float(self.settings.get("tts_rate_percent", 8)),
+            slider("⏩ কণ্ঠের গতি (স্বাভাবিক)", 2, 12,
+                   float(self.settings.get("tts_rate_percent", 6)),
                    self._set_tts_rate)
-            slider("🎵 কণ্ঠের পিচ (চিকন-মোটা)", 0, 50,
-                   float(self.settings.get("tts_pitch", 18)),
+            slider("🎵 কণ্ঠের পিচ (স্বাভাবিক)", -10, 16,
+                   float(self.settings.get("tts_pitch", 6)),
                    self._set_tts_pitch)
 
             section("👧  ভাসমান আয়েশা (অ্যাভাটার)")
@@ -433,7 +493,7 @@ class AyeshaApp:
             pbtn("🧠  মেমোরি (দেখা/বদলানো/মোছা)", self._open_memory)
             pbtn("🛠️  হেল্প বক্স (কোড ঠিক করা)", self._open_help_box)
             pbtn("🆕  নতুন চ্যাট", self._new_chat)
-            ctk.CTkLabel(side, text="● ONLINE · v2.7.7",
+            ctk.CTkLabel(side, text="● ONLINE · v2.7.9",
                          font=("Segoe UI", 11, "bold"),
                          text_color=self.CYAN).pack(side="bottom",
                                                      anchor="w", padx=20,
@@ -461,7 +521,7 @@ class AyeshaApp:
 
             self.hero = ctk.CTkFrame(main, fg_color="transparent")
             self.hero.pack(fill="x", padx=48, pady=(22, 4))
-            ctk.CTkLabel(self.hero, text="✦  হ্যালো, Arafat",
+            ctk.CTkLabel(self.hero, text="🌈✨  হ্যালো, Arafat 👋",
                          font=("Georgia", 34, "bold"),
                          text_color=self.TEXT).pack(anchor="w")
             ctk.CTkLabel(self.hero,
@@ -480,9 +540,11 @@ class AyeshaApp:
                     ("🎨  ছবি বানাও", "একটা সুন্দর ছবি বানাও")]):
                 ctk.CTkButton(
                     cards, text=label, height=56, corner_radius=16,
-                    anchor="w", font=("Segoe UI", 14),
-                    fg_color=self.SURFACE, text_color=self.TEXT,
-                    border_width=1, border_color=self.BORDER,
+                    anchor="w", font=("Segoe UI", 14, "bold"),
+                    fg_color=self.RAINBOW_TINT[i % len(self.RAINBOW_TINT)],
+                    text_color=self.TEXT,
+                    border_width=2,
+                    border_color=self.RAINBOW[i % len(self.RAINBOW)],
                     hover_color=self.SURFACE2,
                     command=lambda c=cmd: self._send_text(c),
                 ).grid(row=i // 3, column=i % 3, sticky="ew",
@@ -645,16 +707,28 @@ class AyeshaApp:
                        variable=self.listener_var,
                        command=self._toggle_listener, **chk).pack(side="left",
                                                                    padx=8)
-        from voice.voices import list_voices
-        names = [v.name_bn for v in list_voices()]
-        current = next((v.name_bn for v in list_voices()
-                        if v.key == self.settings["tts_voice_key"]), names[0])
-        self.voice_choice_var = tk.StringVar(value=current)
-        menu = tk.OptionMenu(toggles, self.voice_choice_var, *names,
-                             command=self._change_voice)
-        menu.configure(bg=self.SURFACE2, fg=self.TEXT, relief="flat",
-                       activebackground="#3A3A37")
-        menu.pack(side="left", padx=8)
+        # v2.7.9 fallback UI: female models visible in a list,
+        # not hidden inside a dropdown.
+        from voice.voices import female_voices, male_voices
+        self._voice_list_options = female_voices() + male_voices()
+        tk.Label(self.app, text="👩 মেয়েলি কণ্ঠের মডেল (টিপলেই বদলাবে):",
+                 font=("Segoe UI", 11, "bold"), bg=self.BG,
+                 fg=self.TEXT).pack(padx=24, anchor="w")
+        self.voice_listbox = tk.Listbox(
+            self.app, height=8, font=("Segoe UI", 12), bg=self.SURFACE2,
+            fg=self.TEXT, selectbackground=self.VIOLET_D,
+            relief="flat", activestyle="none")
+        for _opt in self._voice_list_options:
+            _icon = "👩" if _opt.gender == "female" else "👨"
+            self.voice_listbox.insert("end", f"{_icon} {_opt.name_bn}")
+        _cur = next((i for i, o in enumerate(self._voice_list_options)
+                     if o.key == self.settings["tts_voice_key"]), 0)
+        self.voice_listbox.selection_set(_cur)
+        self.voice_listbox.see(_cur)
+        self.voice_listbox.pack(padx=24, pady=(2, 6), fill="x")
+        self.voice_listbox.bind("<<ListboxSelect>>",
+                                self._on_voice_listbox)
+        self.voice_choice = None
         tk.Button(toggles, text="শুনে দেখো", bg=self.SURFACE2, fg=self.TEXT,
                   relief="flat", command=self._preview_voice).pack(
                       side="left", padx=4)
@@ -800,7 +874,7 @@ class AyeshaApp:
         if getattr(self, "ctk", None) is not None and frame is not None:
             ctk = self.ctk
             name = "🎤 আরাফাত" if "🎤" in who else \
-                ("আরাফাত" if is_user else "✨ আয়েশা")
+                ("🧑 আরাফাত" if is_user else "✨👩 আয়েশা")
             row = ctk.CTkFrame(frame, fg_color="transparent")
             row.pack(fill="x", padx=10, pady=6)
             bubble = ctk.CTkFrame(
@@ -1026,8 +1100,8 @@ class AyeshaApp:
                     self.settings["tts_rate_percent"] = opt.rate_percent
             except Exception:
                 pass
-            self.tts.pitch = self.settings.get("tts_pitch", 18)
-            self.tts.rate = 150 + round(self.settings.get("tts_rate_percent", 12) * 1.5)
+            self.tts.pitch = self.settings.get("tts_pitch", 6)
+            self.tts.rate = 150 + round(self.settings.get("tts_rate_percent", 6) * 1.5)
             # সাধারণ লাইন আগেই তৈরি — বলার সময় দেরি নেই
             self.tts.prewarm([
                 "হ্যালো, আমি আয়েশা।", "শুনতেছি।", "আচ্ছা, করতেছি।",
@@ -1063,7 +1137,45 @@ class AyeshaApp:
             self.tts.voice = option.edge_voice
             self.tts.pitch = option.pitch_hz
             self.tts.rate = 150 + round(option.rate_percent * 1.5)
+        self._refresh_voice_rows()
         self._save_settings()
+
+    def _select_voice_row(self, option):
+        """Visible voice row tapped: select it and let him hear it."""
+        self._apply_voice_option(option)
+        self._say_system(f"কণ্ঠ বদলে দিলাম: {option.name_bn}")
+        self._preview_voice()
+
+    def _on_voice_listbox(self, _event=None):
+        try:
+            idx = self.voice_listbox.curselection()[0]
+            self._select_voice_row(self._voice_list_options[idx])
+        except Exception:
+            pass
+
+    def _refresh_voice_rows(self):
+        """● on the running voice, ○ on the rest (both UIs)."""
+        current = self.settings.get("tts_voice_key", "")
+        for key, btn in getattr(self, "voice_row_btns", {}).items():
+            try:
+                from voice.voices import get_voice
+                opt = get_voice(key)
+                icon = "👩" if opt.gender == "female" else "👨"
+                mark = "●" if key == current else "○"
+                btn.configure(
+                    text=f"{mark}  {icon} {opt.name_bn}",
+                    fg_color=self.VIOLET_D if key == current
+                    else getattr(btn, "_ayesha_tint", self.SURFACE2))
+            except Exception:
+                pass
+        try:
+            for i, opt in enumerate(self._voice_list_options):
+                if opt.key == current:
+                    self.voice_listbox.selection_clear(0, "end")
+                    self.voice_listbox.selection_set(i)
+                    self.voice_listbox.see(i)
+        except Exception:
+            pass
 
     def _change_voice(self, choice):
         from voice.voices import get_voice
@@ -1095,9 +1207,9 @@ class AyeshaApp:
             path = BASE_DIR / "ayesha_settings.json"
             data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
             data["tts_voice"] = self.settings["tts_voice"]
-            data["tts_voice_key"] = self.settings.get("tts_voice_key", "cute_ayesha")
-            data["tts_pitch"] = self.settings.get("tts_pitch", 35)
-            data["tts_rate_percent"] = self.settings.get("tts_rate_percent", 8)
+            data["tts_voice_key"] = self.settings.get("tts_voice_key", "natural_ayesha")
+            data["tts_pitch"] = self.settings.get("tts_pitch", 6)
+            data["tts_rate_percent"] = self.settings.get("tts_rate_percent", 6)
             data["avatar_variant"] = self.settings.get("avatar_variant", "kimono")
             data["avatar_opacity"] = self.settings.get("avatar_opacity", 1.0)
             data["listener_enabled"] = bool(
@@ -1528,6 +1640,7 @@ class AyeshaApp:
                 self.listener = WakeWordListener(
                     on_command=self._on_voice_command,
                     on_state_change=self._on_listener_state,
+                    on_barge_in=self._on_barge_in,
                     prompt="",
                 )
                 self.listener.conversation_active = bool(conversation)
@@ -1572,7 +1685,76 @@ class AyeshaApp:
                 "reply": random.choice(self.WAKE_ACKS),
                 "emotion": "happy", "actions": []}))
 
+    def _on_barge_in(self, pcm: bytes):
+        """v2.7.9 barge-in like Muse: he starts talking while
+        Ayesha is speaking -> she stops at once and listens.
+        Her own voice from the speakers must not stop her:
+        enrolled voiceprint decides when available; otherwise his
+        voice must clearly rise above the echo level of her voice.
+        Background work keeps running — only speech stops."""
+        tts = self.tts
+        if tts is None or not tts.is_speaking:
+            self._echo_rms = None
+            self._barge_hits = 0
+            return
+        import time as _t
+        if _t.time() - getattr(tts, "speaking_since", 0) < 0.35:
+            return  # her first syllable, not him
+        stop = False
+        try:
+            from voice.speaker import is_enrolled, score
+            if is_enrolled():
+                sc = score(pcm)
+                stop = sc is not None and sc >= 0.30
+            else:
+                from voice.audio_processing import rms
+                level = rms(pcm)
+                if getattr(self, "_echo_rms", None) is None:
+                    self._echo_rms = max(level, 0.01)
+                    self._barge_hits = 0
+                    return
+                if level >= max(0.05, self._echo_rms * 1.9):
+                    self._barge_hits = getattr(self, "_barge_hits", 0) + 1
+                    stop = self._barge_hits >= 2
+                else:
+                    self._barge_hits = 0
+                    # track echo level slowly (her voice varies)
+                    self._echo_rms = self._echo_rms * 0.8 + level * 0.2
+        except Exception:
+            stop = False
+        if stop:
+            self._echo_rms = None
+            self._barge_hits = 0
+            try:
+                tts.stop()
+            except Exception:
+                pass
+            self._avatar_call("stop_talking")
+            self.ui_queue.put(("status", "🟢 শুনছি… বলো"))
+
+    def _is_own_echo(self, text: str) -> bool:
+        """Heard words that are just Ayesha's own voice bouncing
+        back from the speakers — never a command."""
+        tts = self.tts
+        if tts is None:
+            return False
+        import re as _re
+        import time as _t
+        spoken = getattr(tts, "current_text", "") or ""
+        if not spoken and _t.time() - getattr(
+                tts, "last_spoken_at", 0) < 4:
+            spoken = getattr(tts, "last_spoken_text", "")
+        if not spoken:
+            return False
+        norm = lambda t: set(_re.findall(r"[^\s।.!?,;:]+", t.lower()))
+        heard, said = norm(text), norm(spoken)
+        if not heard or not said:
+            return False
+        return len(heard & said) / len(heard) >= 0.6
+
     def _on_voice_command(self, text: str):
+        if self._is_own_echo(text):
+            return  # নিজের কণ্ঠের প্রতিধ্বনি — নির্দেশ নয়
         self.ui_queue.put(("user", text))
         self._process_async(text)
 
