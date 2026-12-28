@@ -1,0 +1,34 @@
+[
+  {
+    "name": "open_spotify",
+    "description_bn": "স্পটিফাই খোলো",
+    "examples": [
+      "স্পটিফাই খোলো"
+    ],
+    "action": {
+      "action": "open",
+      "app": "spotify"
+    }
+  },
+  {
+    "name": "play_media",
+    "description_bn": "গান/ভিডিও ফাইল বা URL চালাও (target দাও)",
+    "examples": [
+      "গানটা চালাও"
+    ],
+    "action": {
+      "handler": "play_media"
+    }
+  },
+  {
+    "name": "search_song_youtube",
+    "description_bn": "ইউটিউবে গান খোঁজো (query দাও)",
+    "examples": [
+      "রবীন্দ্রসংগীত চালাও"
+    ],
+    "action": {
+      "action": "search",
+      "app": "youtube"
+    }
+  }
+]

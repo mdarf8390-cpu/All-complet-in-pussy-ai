@@ -1,0 +1,55 @@
+[
+  {
+    "name": "delete_file",
+    "description_bn": "ফাইল মুছো — অনুমতি লাগবে (path দাও)",
+    "examples": [
+      "old.txt মুছে ফেলো"
+    ],
+    "action": {
+      "handler": "delete_file",
+      "requires_confirmation": true
+    }
+  },
+  {
+    "name": "list_files",
+    "description_bn": "ফোল্ডারের ফাইল তালিকা দেখাও (folder দাও)",
+    "examples": [
+      "ডাউনলোড ফোল্ডারের ফাইল দেখাও"
+    ],
+    "action": {
+      "handler": "list_files"
+    }
+  },
+  {
+    "name": "open_explorer",
+    "description_bn": "ফাইল এক্সপ্লোরার খোলো",
+    "examples": [
+      "এক্সপ্লোরার খোলো",
+      "ফাইল খোলো"
+    ],
+    "action": {
+      "action": "open",
+      "app": "explorer"
+    }
+  },
+  {
+    "name": "read_text_file",
+    "description_bn": "টেক্সট ফাইল পড়ো (path দাও)",
+    "examples": [
+      "notes.txt পড়ো"
+    ],
+    "action": {
+      "handler": "read_text_file"
+    }
+  },
+  {
+    "name": "search_files",
+    "description_bn": "ফোল্ডারে ফাইল খোঁজো (folder, pattern দাও)",
+    "examples": [
+      "ডকুমেন্টে *.pdf খোঁজো"
+    ],
+    "action": {
+      "handler": "search_files"
+    }
+  }
+]

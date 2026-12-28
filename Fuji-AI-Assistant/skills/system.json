@@ -1,0 +1,94 @@
+[
+  {
+    "name": "current_wifi",
+    "description_bn": "কোন ওয়াই-ফাইয়ে আছি জানাও",
+    "examples": [
+      "কোন ওয়াইফাইয়ে কানেক্টেড?"
+    ],
+    "action": {
+      "handler": "current_wifi"
+    }
+  },
+  {
+    "name": "get_brightness",
+    "description_bn": "উজ্জ্বলতা কত জানাও",
+    "examples": [
+      "ব্রাইটনেস কত?"
+    ],
+    "action": {
+      "handler": "get_brightness"
+    }
+  },
+  {
+    "name": "get_volume",
+    "description_bn": "ভলিউম কত জানাও",
+    "examples": [
+      "ভলিউম কত?"
+    ],
+    "action": {
+      "handler": "get_volume"
+    }
+  },
+  {
+    "name": "lock_screen",
+    "description_bn": "স্ক্রিন লক করো",
+    "examples": [
+      "স্ক্রিন লক করো"
+    ],
+    "action": {
+      "handler": "lock_screen"
+    }
+  },
+  {
+    "name": "restart_pc",
+    "description_bn": "কম্পিউটার রিস্টার্ট করো — অনুমতি লাগবে",
+    "examples": [
+      "কম্পিউটার রিস্টার্ট করো"
+    ],
+    "action": {
+      "handler": "restart_pc",
+      "requires_confirmation": true
+    }
+  },
+  {
+    "name": "set_brightness",
+    "description_bn": "উজ্জ্বলতা বসাও (level ০-১০০ দাও)",
+    "examples": [
+      "ব্রাইটনেস ৭০ করো"
+    ],
+    "action": {
+      "handler": "set_brightness"
+    }
+  },
+  {
+    "name": "set_volume",
+    "description_bn": "ভলিউম বসাও (level ০-১০০ দাও)",
+    "examples": [
+      "ভলিউম ৫০ করো"
+    ],
+    "action": {
+      "handler": "set_volume"
+    }
+  },
+  {
+    "name": "shutdown_pc",
+    "description_bn": "কম্পিউটার বন্ধ করো — অনুমতি লাগবে",
+    "examples": [
+      "কম্পিউটার বন্ধ করো"
+    ],
+    "action": {
+      "handler": "shutdown_pc",
+      "requires_confirmation": true
+    }
+  },
+  {
+    "name": "system_info",
+    "description_bn": "কম্পিউটারের তথ্য দেখাও",
+    "examples": [
+      "সিস্টেমের তথ্য দাও"
+    ],
+    "action": {
+      "handler": "system_info"
+    }
+  }
+]

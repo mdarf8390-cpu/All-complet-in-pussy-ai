@@ -1,0 +1,56 @@
+[
+  {
+    "name": "open_chrome",
+    "description_bn": "ক্রোম খোলো",
+    "examples": [
+      "ক্রোম খোলো"
+    ],
+    "action": {
+      "action": "open",
+      "app": "chrome"
+    }
+  },
+  {
+    "name": "open_url",
+    "description_bn": "নির্দিষ্ট URL খোলো (url দাও)",
+    "examples": [
+      "https://example.com খোলো"
+    ],
+    "action": {
+      "action": "open_url"
+    }
+  },
+  {
+    "name": "open_youtube",
+    "description_bn": "ইউটিউব খোলো",
+    "examples": [
+      "ইউটিউব খোলো"
+    ],
+    "action": {
+      "action": "open",
+      "app": "youtube"
+    }
+  },
+  {
+    "name": "search_google",
+    "description_bn": "গুগলে খোঁজো (query দাও)",
+    "examples": [
+      "গুগলে আবহাওয়া খোঁজো"
+    ],
+    "action": {
+      "action": "search",
+      "app": "google"
+    }
+  },
+  {
+    "name": "search_youtube",
+    "description_bn": "ইউটিউবে খোঁজো (query দাও)",
+    "examples": [
+      "ইউটিউবে লোফি গান খোঁজো"
+    ],
+    "action": {
+      "action": "search",
+      "app": "youtube"
+    }
+  }
+]

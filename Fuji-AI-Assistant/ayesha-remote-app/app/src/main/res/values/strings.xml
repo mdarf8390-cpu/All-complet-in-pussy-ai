@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">আয়েশা রিমোট</string>
+    <string name="accessibility_desc">আয়েশা তোমার বলা কাজ অন্য অ্যাপে (যেমন WhatsApp) ট্যাপ করে ও লিখে করে দেবে। শুধু তুমি বললেই সে কাজ করে, নিজে থেকে কিছু করে না।</string>
+</resources>

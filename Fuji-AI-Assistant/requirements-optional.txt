@@ -1,0 +1,21 @@
+# Optional extras — NOT needed to run `python main.py`.
+# Install only what you need:  pip install -r requirements-optional.txt
+
+pytesseract            # OCR (automation/ocr_control.py); also install the
+                       # Tesseract binary: https://github.com/UB-Mannheim/tesseract/wiki
+PyInstaller            # building a Windows .exe (build.bat / build_app.spec)
+pycaw                  # Windows volume control (services/audio.py); Windows only
+faster-whisper         # offline Bangla STT (AYESHA_STT_ENGINE=offline)
+vosk                   # offline STT alternative (needs Bengali model, models/README.md)
+openwakeword           # offline wake-word detection
+pywebview              # transparent always-on-top window for 3D VRM avatar
+keyring                # credential vault (Windows Credential Manager)
+python-docx            # Word document creation (creative/)
+openpyxl               # Excel spreadsheet creation (creative/)
+python-pptx            # PowerPoint creation (creative/)
+rembg                  # photo background removal (creative/, model download)
+# ffmpeg is a separate program for video editing: winget install Gyan.FFmpeg
+numpy                  # audio processing helpers (voice/)
+playsound              # audio playback fallback (voice/)
+argostranslate         # offline translation plugin (plugins/)
+comtypes               # Windows COM audio (pycaw dependency, Windows only)

@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Logs & generated audio
+logs/
+*.log
+response.mp3
+
+# Personal data — never commit memory/settings with real data
+database/*.db
+database/memory.json
+character_memory.json
+ayesha_settings.json
+.env
+
+# Build output
+dist/
+build/
+*.spec.bak
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Models & screenshots (large / personal)
+models/*.onnx
+models/*.tflite
+assets/models/*.vrm
+screenshots/
+ayesha_setup.log
+database/proactive_state.json

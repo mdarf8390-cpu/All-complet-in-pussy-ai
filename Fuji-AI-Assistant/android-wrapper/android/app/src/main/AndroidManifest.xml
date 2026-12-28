@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SKELETON manifest fragment for the true-APK build.
+     `npx cap add android` generates the real AndroidManifest.xml;
+     merge these permissions / service / receiver entries into it.
+     Every permission below must be explained to the user in-app and
+     granted explicitly -- nothing here is granted silently. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Wake word + voice commands. Runtime permission: ask with a
+         clear Bengali explanation before first use. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 24h listening foreground service (Android 14+ also needs the
+         typed permission matching foregroundServiceType). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- The permanent "আয়েশা শুনছে" notification (Android 13+ runtime). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Restart listening after reboot, only if user enabled it. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Talk to the PC remote on the LAN / Tailscale. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Optional: ask user to exempt the app from battery optimization
+         (Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) so OEM
+         battery managers do not kill the listening service. Only ask
+         after explaining why; the user may decline. -->
+    <uses-permission
+        android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <application
+        android:label="আয়েশা রিমোট"
+        android:usesCleartextTraffic="true">
+        <!-- usesCleartextTraffic=true only because the LAN remote is
+             plain http://. Prefer Tailscale HTTPS, then set false. -->
+
+        <service
+            android:name=".AyeshaForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <!-- Reply surface over the lock screen (no unlock needed to
+             SEE/hear her; sensitive actions still ask for PIN). -->
+        <activity
+            android:name=".LockScreenActivity"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:excludeFromRecents="true" />
+
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

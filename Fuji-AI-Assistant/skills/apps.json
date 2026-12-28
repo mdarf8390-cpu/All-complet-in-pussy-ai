@@ -1,0 +1,70 @@
+[
+  {
+    "name": "open_calculator",
+    "description_bn": "ক্যালকুলেটর খোলো",
+    "examples": [
+      "ক্যালকুলেটর খোলো"
+    ],
+    "action": {
+      "action": "open",
+      "app": "calculator"
+    }
+  },
+  {
+    "name": "open_discord",
+    "description_bn": "ডিসকর্ড খোলো",
+    "examples": [
+      "ডিসকর্ড খোলো"
+    ],
+    "action": {
+      "action": "open",
+      "app": "discord"
+    }
+  },
+  {
+    "name": "open_notepad",
+    "description_bn": "নোটপ্যাড খোলো",
+    "examples": [
+      "নোটপ্যাড খোলো",
+      "open notepad"
+    ],
+    "action": {
+      "action": "open",
+      "app": "notepad"
+    }
+  },
+  {
+    "name": "open_telegram",
+    "description_bn": "টেলিগ্রাম খোলো",
+    "examples": [
+      "টেলিগ্রাম খোলো"
+    ],
+    "action": {
+      "action": "open",
+      "app": "telegram"
+    }
+  },
+  {
+    "name": "open_vscode",
+    "description_bn": "VS Code খোলো",
+    "examples": [
+      "ভিএস কোড খোলো",
+      "open vscode"
+    ],
+    "action": {
+      "action": "open",
+      "app": "vscode"
+    }
+  },
+  {
+    "name": "open_whatsapp",
+    "description_bn": "হোয়াটসঅ্যাপ খোলো",
+    "examples": [
+      "হোয়াটসঅ্যাপ খোলো"
+    ],
+    "action": {
+      "action": "open",
+      "app": "whatsapp"
+    }
+  }
+]

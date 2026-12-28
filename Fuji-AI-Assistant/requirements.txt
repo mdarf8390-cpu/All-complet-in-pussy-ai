@@ -1,0 +1,22 @@
+# Ayesha (Bangla_AI_Assistant) — main path dependencies
+# Install:  pip install -r requirements.txt   (Python 3.10+)
+# Ollama is a separate program, not a pip package: https://ollama.com
+# then:  ollama pull qwen3:1.7b
+
+customtkinter          # chat window UI
+Pillow                 # avatar sprites / images
+numpy                  # avatar picture builder (core/avatar_builder.py)
+edge-tts               # Bangla text-to-speech (bn-BD voice, needs internet)
+SpeechRecognition      # speech-to-text (Google STT — see README privacy note)
+PyAudio                # microphone input for SpeechRecognition
+                       # Windows: usually installs from a wheel; if it fails,
+                       # try: pip install pipwin && pipwin install pyaudio
+requests               # Ollama + cloud plugin HTTP calls
+pyttsx3                # offline TTS fallback
+psutil                 # media/process detection
+pyautogui              # keyboard/mouse automation (services/, automation/)
+pyperclip              # clipboard (services/, automation/)
+pygetwindow            # window lookup/activation (services/, system/)
+
+# Optional (see requirements-optional.txt):
+# pytesseract          # OCR only; also needs the Tesseract binary installed
