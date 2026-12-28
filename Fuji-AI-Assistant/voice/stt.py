@@ -65,7 +65,10 @@ WHISPER_INITIAL_PROMPT = (
     "আয়েশা, ইউটিউব খোলো, গুগল খোলো, গান বাজাও, রিমাইন্ডার দাও, "
     "আলার্ম দাও, সময় কত, আবহাওয়া কেমন, স্ক্রিনশট নাও, ফাইল খোলো, "
     "ব্রাউজার খোলো, ভলিউম বাড়াও, ভলিউম কমাও, বন্ধ করো, চালু করো, "
-    "খুঁজো, দেখাও, বলো, শোনো, ধন্যবাদ।"
+    "খুঁজো, দেখাও, বলো, শোনো, ধন্যবাদ। "
+    # v2.8.3: Bangla+English mixed (Banglish) — he mixes languages
+    "Ayesha, gan bajao please, YouTube-এ song play করো, "
+    "open Chrome, volume বাড়াও, kemon acho, screen দেখো।"
 )
 
 #: Leading fillers that carry no command meaning when more speech
@@ -421,7 +424,14 @@ class SpeechToText:
                 try:
                     return recognizer.recognize_google(audio, language="bn-IN")
                 except sr.UnknownValueError:
-                    return ""
+                    # v2.8.3: Bangla+English mixed / English command —
+                    # bn models miss it, en-US catches it; the mixed
+                    # layer then maps it to Bangla commands.
+                    try:
+                        return recognizer.recognize_google(
+                            audio, language="en-US")
+                    except sr.UnknownValueError:
+                        return ""
                 except sr.RequestError as exc:
                     raise self._google_request_error(exc)
             return ""

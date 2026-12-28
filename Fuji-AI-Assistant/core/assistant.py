@@ -385,6 +385,14 @@ class AyeshaAssistant:
         if pending_result is not None:
             self._remember(text, pending_result["reply"])
             return pending_result
+        # v2.8.3: Bangla+English mixed (Banglish / English commands)
+        # -> canonical Bangla so every parser below understands it.
+        # Unknown words (song/app/person names) are preserved.
+        try:
+            from core.mixed_language import normalize_mixed
+            text = normalize_mixed(text) or text
+        except Exception as exc:
+            logger.debug("mixed-language layer skipped: %s", exc)
         # Robust understanding: correct likely STT mishearings first.
         try:
             from core.understanding import LOW_CONFIDENCE, REPEAT_REQUEST, understand

@@ -52,6 +52,7 @@ def load_settings() -> dict:
         "screen_monitor": True,  # 👁️ সবসময় স্ক্রিন দেখা (কম GPU)
         "desktop_mate": True,  # 🪟 Desktop Mate: নিজে বসে/ঘোরে/পড়ে
         "avatar_3d": True,  # v2.8.2 আসল 3D মডেল (flat ছবি নয়)
+        "cinematic": True,  # v2.8.3 Stonic-স্টাইল সিনেমাটিক স্টেজ
     }
     path = BASE_DIR / "ayesha_settings.json"
     try:
@@ -80,6 +81,8 @@ def load_settings() -> dict:
             settings["desktop_mate"] = bool(data["desktop_mate"])
         if "avatar_3d" in data:
             settings["avatar_3d"] = bool(data["avatar_3d"])
+        if "cinematic" in data:
+            settings["cinematic"] = bool(data["cinematic"])
         # v2.8.0: আগের ডিফল্ট কণ্ঠ থাকলে মিষ্টি নরমটায় যাবে
         # (নিজে বেছে নেওয়া অন্য কণ্ঠ বদলাবে না)।
         if settings.get("tts_voice_key") == "natural_ayesha":
@@ -493,6 +496,18 @@ class AyeshaApp:
                 "sit_taskbar"))
             pbtn("🪟  জানালার ওপরে বসাও", lambda: self._avatar_call(
                 "sit_window"))
+            self.cinematic_var = ctk.BooleanVar(
+                value=bool(self.settings.get("cinematic", True)))
+            switch("🎬 সিনেমাটিক মোড (Stonic স্টাইল)",
+                   self.cinematic_var, self._toggle_cinematic,
+                   color="#0891B2")
+            ctk.CTkLabel(panel, text="জানালার ভেতরে জ্বলজ্বলে ক্যারেক্টার "
+                                     "স্টেজ — শুনলে, ভাবলে, বললে "
+                                     "আলো আর ঢেউ বদলায়। বাংলা+English "
+                                     "মিলিয়ে বললেও বুঝবে।",
+                         font=("Segoe UI", 10), text_color=self.MUTED,
+                         justify="left").pack(anchor="w", padx=16,
+                                               pady=(0, 4))
 
             section("👁️  স্ক্রিন মনিটর")
             self.screen_monitor_var = ctk.BooleanVar(
@@ -519,7 +534,7 @@ class AyeshaApp:
             pbtn("🧠  মেমোরি (দেখা/বদলানো/মোছা)", self._open_memory)
             pbtn("🛠️  হেল্প বক্স (কোড ঠিক করা)", self._open_help_box)
             pbtn("🆕  নতুন চ্যাট", self._new_chat)
-            ctk.CTkLabel(side, text="● ONLINE · v2.8.0",
+            ctk.CTkLabel(side, text="● ONLINE · v2.8.3",
                          font=("Segoe UI", 11, "bold"),
                          text_color=self.CYAN).pack(side="bottom",
                                                      anchor="w", padx=20,
@@ -544,6 +559,23 @@ class AyeshaApp:
                          font=("Segoe UI", 12, "bold"), text_color=self.CYAN,
                          fg_color=self.SURFACE2,
                          corner_radius=50).pack(side="right", padx=8)
+
+            # 🎬 v2.8.3 Stonic-style cinematic character stage:
+            # glowing particle orb + HUD rings + voice waveform,
+            # reacts to listening/thinking/speaking. Toggle in panel.
+            self.cinematic_stage = None
+            try:
+                from ui.cinematic import CinematicStage
+                self.cinematic_stage = CinematicStage(main)
+                if self.settings.get("cinematic", True):
+                    self.cinematic_stage.pack(fill="x", padx=48,
+                                              pady=(12, 2))
+                self.cinematic_stage.set_state(
+                    "listening" if self.settings["listener_enabled"]
+                    else "idle")
+            except Exception as exc:
+                logger.warning("Cinematic stage unavailable: %s", exc)
+                self.cinematic_stage = None
 
             self.hero = ctk.CTkFrame(main, fg_color="transparent")
             self.hero.pack(fill="x", padx=48, pady=(22, 4))
@@ -847,6 +879,7 @@ class AyeshaApp:
 
 
     def _send_text(self, text):
+        self._cinematic("thinking")
         self._append("তুমি", text)
         self._process_async(text)
 
@@ -867,8 +900,16 @@ class AyeshaApp:
                 child.destroy()
             if not getattr(self, "_hero_visible", False):
                 try:
-                    self.hero.pack(fill="x", padx=48, pady=(22, 4),
-                                   after=self._topbar)
+                    _anchor = getattr(self, "cinematic_stage", None)
+                    if _anchor is not None and \
+                            self.settings.get("cinematic", True):
+                        self.hero.pack(fill="x", padx=48,
+                                       pady=(22, 4),
+                                       after=_anchor.canvas)
+                    else:
+                        self.hero.pack(fill="x", padx=48,
+                                       pady=(22, 4),
+                                       after=self._topbar)
                     self._hero_visible = True
                 except Exception:
                     pass
@@ -987,6 +1028,7 @@ class AyeshaApp:
             self.listener_var.set(bool(enabled))
         except Exception:
             pass
+        self._cinematic("listening" if enabled else "idle")
 
     def _say_system(self, text: str):
         # Safe from any thread (voice listener calls this too).
@@ -996,6 +1038,8 @@ class AyeshaApp:
             self.ui_queue.put(("system", text))
 
     def _set_status(self, text: str):
+        if "ভাবছি" in (text or ""):
+            self._cinematic("thinking")
         try:
             if self.ctk is not None:
                 self.status_label.configure(text=text)
@@ -1146,11 +1190,15 @@ class AyeshaApp:
         if not self.voice_on or self.tts is None or not text:
             return
         try:
-            self.tts.speak(
-                text,
-                on_start=lambda: self._avatar_call("start_talking"),
-                on_done=lambda: self._avatar_call("stop_talking"),
-            )
+            def _started():
+                self._avatar_call("start_talking")
+                self._cinematic("speaking", level=0.85)
+            def _finished():
+                self._avatar_call("stop_talking")
+                self._cinematic(
+                    "listening" if self.settings.get("listener_enabled")
+                    else "idle")
+            self.tts.speak(text, on_start=_started, on_done=_finished)
         except Exception as exc:
             logger.warning("TTS failed: %s", exc)
 
@@ -1250,6 +1298,7 @@ class AyeshaApp:
                 self.settings.get("character_size", 220))
             data["screen_monitor"] = bool(
                 self.settings.get("screen_monitor", True))
+            data["cinematic"] = bool(self.settings.get("cinematic", True))
             path.write_text(json.dumps(data, ensure_ascii=False, indent=4),
                             encoding="utf-8")
         except Exception as exc:
@@ -1661,6 +1710,36 @@ class AyeshaApp:
                          "বসবে, ঘুরবে, পা দোলাবে।" if on else
                          "🪟 ডেস্কটপ মেট মোড বন্ধ।")
 
+    def _cinematic(self, state=None, level=None):
+        stage = getattr(self, "cinematic_stage", None)
+        if stage is None:
+            return
+        try:
+            if state:
+                stage.set_state(state)
+            if level is not None:
+                stage.set_level(level)
+        except Exception:
+            pass
+
+    def _toggle_cinematic(self):
+        on = bool(self.cinematic_var.get())
+        self.settings["cinematic"] = on
+        self._save_settings()
+        stage = getattr(self, "cinematic_stage", None)
+        if stage is not None:
+            try:
+                if on:
+                    stage.pack(fill="x", padx=48, pady=(12, 2),
+                               before=self.hero)
+                else:
+                    stage.pack_forget()
+            except Exception:
+                pass
+        self._say_system("🎬 সিনেমাটিক মোড চালু — স্টেজে আয়েশা "
+                         "জ্বলজ্বল করবে।" if on else
+                         "🎬 সিনেমাটিক মোড বন্ধ।")
+
     def _toggle_avatar(self):
         on = bool(self.avatar_var.get())
         self.settings["floating_avatar"] = on
@@ -1838,6 +1917,21 @@ class AyeshaApp:
 
     def _process_async(self, text: str):
         low = (text or "").strip()
+        # v2.8.3: mixed Bangla+English understood everywhere, and
+        # "সিনেমাটিক মোড চালু/বন্ধ" / "cinematic mode on/off" works.
+        try:
+            from core.mixed_language import normalize_mixed
+            low = normalize_mixed(low) or low
+        except Exception:
+            pass
+        if "সিনেমাটিক" in low:
+            on = not any(w in low for w in ("বন্ধ", "off", "নিভাও"))
+            try:
+                self.cinematic_var.set(on)
+            except Exception:
+                pass
+            self._toggle_cinematic()
+            return
         if "হেল্প বক্স" in low:
             try:
                 self.app.after(0, self._open_help_box)
