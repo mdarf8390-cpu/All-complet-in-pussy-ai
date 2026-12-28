@@ -264,10 +264,14 @@ class WakeWordListener:
         # v2.8.6: her own voice bouncing back is not a command —
         # drop it here so she never answers herself in a loop.
         try:
-            from voice.echo_guard import is_echo
+            from voice.echo_guard import is_echo, strip_echo_words
             if is_echo(command):
-                self._set_state("ignored", "নিজের কণ্ঠের প্রতিধ্বনি বাদ")
-                return
+                rest = strip_echo_words(command)
+                if len(rest.split()) >= 2:
+                    command = rest  # v2.8.7 his barge-in words survive
+                else:
+                    self._set_state("ignored", "নিজের কণ্ঠের প্রতিধ্বনি বাদ")
+                    return
         except Exception:
             pass
         # Command goes to on_command untouched; only the state detail

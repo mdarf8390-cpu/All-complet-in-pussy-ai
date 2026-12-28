@@ -157,6 +157,7 @@ class SpeechToText:
         self.last_speaker_score: Optional[float] = None
         self.last_speaker_rejected: bool = False
         self._running = False
+        self._processor = None  # v2.8.7 persistent mic calibration/gain across turns
         self._whisper_model = None      # loaded lazily, cached
         self._vosk_model = None
 
@@ -336,7 +337,8 @@ class SpeechToText:
         raw -> enhanced -> stronger-enhanced, bn-BD/bn-IN each time.
         Retries happen only if the audio has speech energy.
         """
-        from .audio_processing import enhance_pcm, has_speech_energy, rms
+        from .audio_processing import (enhance_pcm, has_speech_energy,
+                                       normalize_utterance, rms)
         self.last_audio_rms = rms(pcm)
         if sample_rate == SAMPLE_RATE and self._speaker_gate(pcm):
             return ""   # অন্য কণ্ঠ/শব্দ — STT-তেই যাবে না
@@ -346,7 +348,9 @@ class SpeechToText:
         def variant(index: int) -> bytes:
             if self.engine == "google":
                 if index == 0:
-                    return pcm
+                    # v2.8.7: first attempt already level-normalised,
+                    # never faint raw — clear transcript, no retry delay
+                    return normalize_utterance(pcm, sample_rate)
             elif index == 1:
                 return pcm  # raw, in case enhancement hurt
             if index not in enhanced:
@@ -477,7 +481,7 @@ class SpeechToText:
         recognizer.dynamic_energy_threshold = True
         recognizer.pause_threshold = 0.7  # v2.8.6: instant turn end
         recognizer.phrase_threshold = 0.15  # v2.7.9: short words count
-        recognizer.energy_threshold = 55  # v2.8.2: normal soft voice, no shouting
+        recognizer.energy_threshold = 35  # v2.8.7: faint voice, no shouting
         recognizer.dynamic_energy_ratio = 1.12
         recognizer.non_speaking_duration = 0.4  # v2.8.6
 
@@ -525,7 +529,7 @@ class SpeechToText:
                 # v2.8.2: ambient adjust must not raise the bar back
                 # to shouting level — cap it low (auto-calibrate).
                 recognizer.energy_threshold = min(
-                    float(recognizer.energy_threshold), 85.0)
+                    float(recognizer.energy_threshold), 55.0)
                 audio = recognizer.listen(
                     source, timeout=timeout,
                     phrase_time_limit=phrase_time_limit)
@@ -591,10 +595,17 @@ class SpeechToText:
             pa.terminate()
             raise _err(f"মাইক্রোফোন খোলা যাচ্ছে না: {exc}",
                        f"Could not open the microphone: {exc}")
-        processor = FrameProcessor(sample_rate=SAMPLE_RATE)
+        # v2.8.7: reuse processor so noise-floor calibration and
+        # AGC/input gain persist turn to turn (was reset every
+        # listen -> every utterance started faint/deaf again).
+        if self._processor is None:
+            self._processor = FrameProcessor(sample_rate=SAMPLE_RATE)
+        processor = self._processor
+        processor.vad.reset(keep_noise_floor=True)
         vad = processor.vad
         pre_roll = deque(maxlen=30)       # v2.7.9: 900 ms pre-roll, first word never clipped
         frames = []
+        raw_frames = []  # v2.8.7 raw (pre-AGC) for barge-in level
         capturing = False
         deadline = time.monotonic() + timeout
         phrase_deadline = None
@@ -607,6 +618,8 @@ class SpeechToText:
                 processed, state = processor.process(data)
                 if not capturing:
                     pre_roll.append(processed)
+                    raw_frames.append(data)
+                    raw_frames = raw_frames[-40:]
                     if state in ("candidate", "speech"):
                         capturing = True
                         frames = list(pre_roll)
@@ -617,13 +630,17 @@ class SpeechToText:
                         return b""
                     continue
                 frames.append(processed)
-                # v2.7.9 barge-in: report ongoing speech ~every
-                # 300 ms with the last ~1.2 s, while he is talking.
+                raw_frames.append(data)
+                # v2.8.7 barge-in: report RAW mic (AGC-processed
+                # frames are level-saturated, so her echo and his
+                # voice looked identical and she never stopped).
+                # Every ~120 ms with the last ~1 s, from candidate
+                # onset — she goes quiet and listens at once.
                 if (self.on_speech_activity is not None
-                        and len(frames) % 10 == 0
-                        and state in ("speech", "hangover")):
+                        and len(frames) % 4 == 0
+                        and state in ("candidate", "speech", "hangover")):
                     try:
-                        self.on_speech_activity(b"".join(frames[-40:]))
+                        self.on_speech_activity(b"".join(raw_frames[-34:]))
                     except Exception:
                         pass
                 if vad.last_event == "candidate_rejected":
@@ -687,7 +704,7 @@ class SpeechToText:
             "condition_on_previous_text": False,
         }
         if vad_filter:
-            kwargs["vad_parameters"] = {"min_silence_duration_ms": 700, "threshold": 0.18, "speech_pad_ms": 400}  # v2.8.2 soft/far
+            kwargs["vad_parameters"] = {"min_silence_duration_ms": 650, "threshold": 0.12, "speech_pad_ms": 500}  # v2.8.2 soft/far
         return kwargs
 
     def _collect_whisper(self, segments) -> str:

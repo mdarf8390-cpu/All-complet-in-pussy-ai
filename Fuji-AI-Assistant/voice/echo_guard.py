@@ -124,3 +124,16 @@ def reset_for_tests() -> None:
         _SPOKEN.clear()
         _SPEAKING[0] = 0
         _LAST_FINISHED[0] = 0.0
+
+
+def strip_echo_words(text: str) -> str:
+    """v2.8.7: he barged in over her voice — the capture holds her
+    echo PLUS his words. Return only his non-echo words so his
+    command is heard instead of the whole thing being dropped."""
+    with _LOCK:
+        said = set()
+        for _t, toks, _sk in _SPOKEN:
+            said |= toks
+    kept = [w for w in _PUNCT.sub(" ", str(text or "")).split()
+            if _tokens(w) and not (_tokens(w) & said)]
+    return " ".join(kept).strip()

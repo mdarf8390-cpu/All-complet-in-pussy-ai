@@ -57,7 +57,7 @@ __all__ = [
     "apply_agc", "agc_pcm16", "StreamingAGC",
     "noise_gate", "high_pass_filter", "StreamingHighPass",
     "spectral_subtraction", "suppress_noise",
-    "trim_silence", "enhance_pcm", "enhance_audio",
+    "trim_silence", "enhance_pcm", "enhance_audio", "normalize_utterance",
     "VADConfig", "VoiceActivityDetector", "FrameProcessor",
     "has_speech_energy",
 ]
@@ -150,7 +150,7 @@ def frame_rms(frame: AudioLike) -> float:
     return rms(frame)
 
 
-def has_speech_energy(data: AudioLike, min_rms: float = 0.0015) -> bool:  # v2.8.2 soft/far
+def has_speech_energy(data: AudioLike, min_rms: float = 0.0008) -> bool:  # v2.8.2 soft/far
     """True if *data* contains more than room silence.
 
     Used to decide whether an empty/low-confidence transcript is worth
@@ -221,7 +221,7 @@ class StreamingAGC:
     """
 
     def __init__(self, target_rms: float = 0.16, max_gain: float = 48.0,
-                 limiter_peak: float = 0.95, adapt: float = 0.20):  # v2.8.2 faster+stronger
+                 limiter_peak: float = 0.95, adapt: float = 0.45):  # v2.8.7 fast attack
         self.target_rms = target_rms
         self.max_gain = max_gain
         self.limiter_peak = limiter_peak
@@ -239,9 +239,10 @@ class StreamingAGC:
         if is_speech and level > 1e-4:
             desired = max(0.25, min(self.max_gain, self.target_rms / level))
             # Smooth in log space: equal-ratio steps sound natural.
+            rate = self.adapt if desired > self.gain else 0.15
             self.gain = math.exp(
                 math.log(self.gain)
-                + self.adapt * (math.log(desired) - math.log(self.gain)))
+                + rate * (math.log(desired) - math.log(self.gain)))
         gain = self.gain
         pk = max(abs(v) for v in values)
         if pk * gain > self.limiter_peak and pk > 0:
@@ -411,6 +412,19 @@ def trim_silence(data: AudioLike, sample_rate: int = SAMPLE_RATE,
     return _restore(data, values[start:end])
 
 
+def normalize_utterance(pcm: bytes, sample_rate: int = SAMPLE_RATE) -> bytes:
+    """v2.8.7: lift a whole faint utterance to clear STT level in one
+    pass (trim + strong AGC, no spectral artefacts). This is what
+    makes far/soft speech transcribe like close speech."""
+    if not pcm:
+        return b""
+    audio = trim_silence(high_pass_filter(bytes(pcm), sample_rate=sample_rate),
+                         sample_rate=sample_rate, pad_ms=250.0)
+    if not audio:
+        return bytes(pcm)
+    return bytes(apply_agc(audio, target_rms=0.18, max_gain=64.0))  # type: ignore[arg-type]
+
+
 def enhance_pcm(pcm: bytes, sample_rate: int = SAMPLE_RATE,
                 strength: float = 1.0) -> bytes:
     """Full enhancement chain for a recorded phrase (bytes -> bytes)."""
@@ -455,15 +469,15 @@ class VADConfig:
     """VAD tuning; defaults for a noisy room + PC mic (see module doc)."""
     sample_rate: int = SAMPLE_RATE
     frame_ms: float = 30.0
-    threshold_factor: float = 1.35  # v2.8.2: much lower — normal voice, no shouting
-    min_rms: float = 0.0012  # v2.8.2: far/soft voice RMS ~0.002 still counts
-    hangover_ms: float = 350.0   # v2.8.6: instant turn end
-    min_speech_ms: float = 120.0  # v2.8.2: soft short words kept
-    end_silence_ms: float = 550.0  # v2.8.6: speech ends -> reply starts at once
+    threshold_factor: float = 1.18  # v2.8.7: faint/far voice counts, smooth like Muse
+    min_rms: float = 0.0007  # v2.8.7: very faint voice still counts
+    hangover_ms: float = 400.0   # v2.8.7: smooth, word tails kept
+    min_speech_ms: float = 90.0  # v2.8.7: soft short words kept
+    end_silence_ms: float = 600.0  # v2.8.7 instant reply, mid-pause kept
     max_utterance_s: float = 20.0
     noise_ema_alpha: float = 0.05
     candidate_gap_ms: float = 600.0   # v2.8.2: soft speech dips tolerated
-    initial_noise_floor: float = 0.0012  # v2.8.2 auto-calibrates from room
+    initial_noise_floor: float = 0.0008  # v2.8.7 auto-calibrates from room
 
     @classmethod
     def from_env(cls) -> "VADConfig":
@@ -682,7 +696,7 @@ class FrameProcessor:
         self.sample_rate = sample_rate
         self._high_pass = StreamingHighPass(cutoff_hz, sample_rate)
         self._agc = StreamingAGC(target_rms=target_rms)
-        self._input_gain = 4.0  # v2.8.2 pre-gain BEFORE VAD (was: AGC only after detection, soft voice never triggered)
+        self._input_gain = 8.0  # v2.8.7 strong pre-gain BEFORE VAD, faint voice lifted at once
 
     def reset(self) -> None:
         self.vad.reset()
@@ -700,13 +714,14 @@ class FrameProcessor:
         # floor is measured on the gained signal, so its threshold
         # scales with the room while soft speech is lifted to STT.
         floor = max(self.vad.noise_floor, 0.0006)
-        desired = max(1.0, min(14.0, 0.006 / floor))
-        self._input_gain += 0.05 * (desired - self._input_gain)
+        desired = max(1.0, min(24.0, 0.010 / floor))
+        self._input_gain += 0.12 * (desired - self._input_gain)
         gained = [max(-0.98, min(0.98, v * self._input_gain))
                   for v in to_floats(filtered)]  # type: ignore[arg-type]
         state = self.vad.process_frame(gained)
         speech = state in (CANDIDATE, SPEECH, HANGOVER)
         if not speech:
-            values = [v * 0.3 for v in gained]  # keep soft onsets in pre-roll
-            return _restore(frame, values), state
+            # v2.8.7: do NOT attenuate pre-roll — that made the first
+            # words faint/clipped. Keep full gained onset for STT.
+            return _restore(frame, gained), state
         return self._agc.process(gained, is_speech=True), state

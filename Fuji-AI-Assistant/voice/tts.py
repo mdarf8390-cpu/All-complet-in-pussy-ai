@@ -221,9 +221,9 @@ class TextToSpeech:
         result: dict = {}
 
         def producer():
-            first = True
-            buffer = ""
+            # v2.8.7: join EVERYTHING, speak once in one part.
             try:
+                parts = []
                 for sentence in sentences:
                     if generation != self._generation:
                         close = getattr(sentences, "close", None)
@@ -231,22 +231,10 @@ class TextToSpeech:
                             close()
                         break
                     sentence = (sentence or "").strip()
-                    if not sentence:
-                        continue
-                    # v2.7.9: tiny fragments ("আচ্ছা।" "হুম।") merge
-                    # with the next sentence — speaking each fragment
-                    # as its own clip is what sounded broken.
-                    buffer = (buffer + " " + sentence).strip() \
-                        if buffer else sentence
-                    if len(buffer) < 28:
-                        continue
-                    self.speak(buffer,
-                               on_start=on_start if first else None)
-                    buffer = ""
-                    first = False
-                if buffer:
-                    self.speak(buffer,
-                               on_start=on_start if first else None)
+                    if sentence:
+                        parts.append(sentence)
+                if parts:
+                    self.speak(" ".join(parts), on_start=on_start)
             except Exception:
                 logger.exception("speak_stream producer failed")
             finally:
@@ -810,8 +798,8 @@ def _clean_for_speech(text) -> str:
     return _naturalize_for_speech(text)
 
 
-def _split_chunks(text: str, first_max: int = 420,
-                  max_len: int = 420) -> list:
+def _split_chunks(text: str, first_max: int = 900,
+                  max_len: int = 900) -> list:  # v2.8.7 one clip, one part
     """v2.7.6 স্বাভাবিক মানুষের মতো একটানা কথা: পুরো বাক্য এক
     chunk-এ, ছোট ছোট বাক্য জুড়ে একসাথে — আগে প্রথম অংশ ২৬
     অক্ষরে কেটে ফেলায় কথা ভাঙা ভাঙা শোনাত, প্রতি টুকরোয়

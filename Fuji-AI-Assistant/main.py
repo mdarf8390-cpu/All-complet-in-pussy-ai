@@ -1843,14 +1843,14 @@ class AyeshaApp:
             self._barge_hits = 0
             return
         import time as _t
-        if _t.time() - getattr(tts, "speaking_since", 0) < 0.35:
+        if _t.time() - getattr(tts, "speaking_since", 0) < 0.15:  # v2.8.7
             return  # her first syllable, not him
         stop = False
         try:
             from voice.speaker import is_enrolled, score
             if is_enrolled():
                 sc = score(pcm)
-                stop = sc is not None and sc >= 0.30
+                stop = sc is not None and sc >= 0.26  # v2.8.7 his voice = stop now
             else:
                 from voice.audio_processing import rms
                 level = rms(pcm)
@@ -1858,7 +1858,11 @@ class AyeshaApp:
                     self._echo_rms = max(level, 0.01)
                     self._barge_hits = 0
                     return
-                if level >= max(0.05, self._echo_rms * 1.9):
+                # v2.8.7 raw level now: his voice over her echo
+                # stops her in ~240 ms; a loud onset stops at once.
+                if level >= max(0.06, self._echo_rms * 2.2):
+                    stop = True
+                elif level >= max(0.02, self._echo_rms * 1.45):
                     self._barge_hits = getattr(self, "_barge_hits", 0) + 1
                     stop = self._barge_hits >= 2
                 else:
