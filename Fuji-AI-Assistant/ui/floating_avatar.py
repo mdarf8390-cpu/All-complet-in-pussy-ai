@@ -153,6 +153,9 @@ def available_variants() -> list[str]:
                 found.append(child.name)
     except Exception:
         pass
+    for v in ("kimono", "neela"):
+        if v not in found and has_embedded(v):
+            found.append(v)
     ordered = [v for v in _VARIANT_ORDER if v in found]
     ordered += [v for v in found if v not in ordered]
     return ordered or [DEFAULT_VARIANT, "classic"]
@@ -208,6 +211,55 @@ def sprite_path(relpath: str) -> Path:
     return ASSETS_DIR / relpath
 
 
+def _embedded_sprite(relpath: str):
+    """কোডের ভেতরে বসানো কিমোনো/নীলা ছবি (GitHub download-এ
+    PNG আসে না, তখন smiley-র বদলে আসল চরিত্রই ভাসবে)।"""
+    try:
+        try:
+            from .embedded_sprites import EMBEDDED_SPRITES
+        except ImportError:
+            from embedded_sprites import EMBEDDED_SPRITES  # type: ignore
+    except Exception:
+        return None
+    import base64, io
+    key = relpath.replace("\\", "/")
+    candidates = [key]
+    if key.startswith("variants/"):
+        candidates.append(key[len("variants/"):])
+    else:
+        candidates += [f"kimono/{key}", f"neela/{key}"]
+    for cand in candidates:
+        data = EMBEDDED_SPRITES.get(cand)
+        if data:
+            try:
+                return Image.open(io.BytesIO(
+                    base64.b64decode(data))).convert("RGBA")
+            except Exception:
+                return None
+    return None
+
+
+def has_embedded(variant: str) -> bool:
+    try:
+        try:
+            from .embedded_sprites import EMBEDDED_SPRITES
+        except ImportError:
+            from embedded_sprites import EMBEDDED_SPRITES  # type: ignore
+        return f"{variant}/ayesha.png" in EMBEDDED_SPRITES
+    except Exception:
+        return False
+
+
+def tap_cycle_variants() -> list[str]:
+    """Tap cycle: কিমোনো আয়েশা -> নীলা -> নিজের ছবি -> আবার।"""
+    found = available_variants()
+    cycle = [v for v in ("kimono", "neela") if v in found]
+    cycle += [v for v in found
+              if v not in ("kimono", "neela", "classic", "rose",
+                           "sky", "festive")]
+    return cycle or found
+
+
 def load_sprite_image(relpath: str, size: int):
     """PIL image for a sprite, resized to ``size`` px wide.
 
@@ -220,6 +272,9 @@ def load_sprite_image(relpath: str, size: int):
     try:
         img = Image.open(path).convert("RGBA")
     except Exception:
+        img = _embedded_sprite(relpath)
+        if img is not None:
+            return img.resize((size, height), Image.LANCZOS)
         logger.warning("avatar sprite missing/unreadable: %s", path)
         img = Image.new("RGBA", (400, 520), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
@@ -502,7 +557,7 @@ class FloatingAvatar:
 
     def _schedule_tick(self) -> None:
         if not self._destroyed:
-            self._after_id = self.window.after(40, self._tick)
+            self._after_id = self.window.after(33, self._tick)
 
     def _tick(self) -> None:
         if self._destroyed:
@@ -538,6 +593,16 @@ class FloatingAvatar:
                     self._finish_animation()
                     transform = Transform(
                         x=transform.x, y=transform.y)  # settle at rest
+            if self._anim is None:
+                # Natural idle: হালকা দোলা + শ্বাসের ওঠানামা +
+                # মাথা/শরীরের সূক্ষ্ম হেলানো, একটানা smooth।
+                t = time.monotonic()
+                transform.angle += 1.6 * math.sin(t * 0.9)
+                breathe = 1.0 + 0.012 * math.sin(t * 1.75)
+                transform.scale_y *= breathe
+                transform.scale_x *= 2.0 - breathe
+                transform.dx += 2.5 * math.sin(t * 0.9 + 0.6)
+                transform.dy += 3.0 * math.sin(t * 1.75 + 1.2)
             img_w, img_h = self._render_sprite(sprite, transform)
             shake = 0.0
             if self._shake_start is not None:
@@ -558,7 +623,8 @@ class FloatingAvatar:
     def _resolve_sprite(self, relpath: str) -> str:
         """Variant sprite if generated, else the classic root sprite."""
         candidate = f"variants/{self._variant}/{relpath}"
-        if (ASSETS_DIR / candidate).exists():
+        if (ASSETS_DIR / candidate).exists() or \
+                _embedded_sprite(candidate) is not None:
             return candidate
         return relpath
 
@@ -573,9 +639,9 @@ class FloatingAvatar:
         Returns the rendered image size for centring.
         """
         resolved = self._resolve_sprite(relpath)
-        angle = round(transform.angle / 3) * 3
-        sx = round(transform.scale_x / 0.02) * 0.02
-        sy = round(transform.scale_y / 0.02) * 0.02
+        angle = round(transform.angle / 1) * 1
+        sx = round(transform.scale_x / 0.01) * 0.01
+        sy = round(transform.scale_y / 0.01) * 0.01
         if angle % 360:
             # Shrink while tilted/spinning so she stays in-window.
             a = math.radians(angle)
@@ -603,7 +669,7 @@ class FloatingAvatar:
                                  expand=True)
             photo = ImageTk.PhotoImage(img)
             img_w, img_h = img.width, img.height
-            if len(self._render_cache) > 240:
+            if len(self._render_cache) > 600:
                 self._render_cache.clear()
             self._render_cache[key] = (photo, img_w, img_h)
         if key != self._current_sprite:
@@ -1127,7 +1193,7 @@ class FloatingAvatar:
 
     def _on_click_action(self, action: str) -> None:
         if action == ClickAction.SINGLE:
-            self._pain_reaction()
+            self._tap_cycle()
         elif action == ClickAction.DOUBLE:
             self._double_click()
         elif action == ClickAction.CLOSE:
@@ -1139,6 +1205,25 @@ class FloatingAvatar:
                 self.on_click_reaction(text)
             except Exception:
                 logger.exception("avatar click-reaction callback failed")
+
+    def _tap_cycle(self) -> None:
+        """এক tap: কিমোনো আয়েশা -> নীলা -> নিজের ছবি -> আবার।
+        নতুন চরিত্র হাত নেড়ে নিজের নাম বলবে।"""
+        cycle = tap_cycle_variants()
+        if not cycle:
+            return
+        idx = cycle.index(self._variant) if self._variant in cycle else -1
+        nxt = cycle[(idx + 1) % len(cycle)]
+        self.set_variant(nxt)
+        self._sprite_override = None
+        try:
+            self._state.set_emotion("happy")
+        except Exception:
+            pass
+        self.wave(seconds=1.6)
+        label = variant_label(nxt)
+        name = label.split("(")[0].strip() or nxt
+        self._speak_line(f"হাই! আমি {name}।")
 
     def _pain_reaction(self) -> None:
         """Single click: hurt face, flinch, cute Bangla complaint."""

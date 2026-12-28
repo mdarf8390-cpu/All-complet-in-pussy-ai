@@ -65,7 +65,7 @@ class AvatarState:
         self.lipsync = LipSync()
         self.blink = BlinkTimer()
         self.motion = IdleMotion()
-        self.idle_cycle = FrameCycler(IDLE_SPRITES, fps=2.2, ping_pong=True)
+        self.idle_cycle = FrameCycler(IDLE_SPRITES, fps=4.5, ping_pong=True)
         self._manual_mouth_until = 0.0
 
     # -- controls ---------------------------------------------------------

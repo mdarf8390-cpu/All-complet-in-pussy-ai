@@ -64,3 +64,23 @@ class TtsChunkTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AvatarEmbeddedTest(unittest.TestCase):
+    def test_kimono_floats_without_png_files(self):
+        # GitHub download-এ PNG আসে না: embedded ছবি থেকেই ভাসবে,
+        # smiley placeholder নয়।
+        from pathlib import Path
+        import ui.floating_avatar as fa
+        old = fa.ASSETS_DIR
+        try:
+            fa.ASSETS_DIR = Path("/nonexistent-assets")
+            img = fa.load_sprite_image("variants/kimono/ayesha.png", 220)
+            self.assertEqual(img.size, (220, 286))
+            self.assertGreater(
+                len(img.convert("RGB").getcolors(maxcolors=1000000) or []),
+                1000)
+            self.assertEqual(fa.tap_cycle_variants()[:2],
+                             ["kimono", "neela"])
+        finally:
+            fa.ASSETS_DIR = old
