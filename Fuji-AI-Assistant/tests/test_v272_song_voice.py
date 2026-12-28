@@ -48,8 +48,8 @@ class TtsChunkTest(unittest.TestCase):
         chunks = _split_chunks(
             "হ্যালো, আমি আয়েশা। আজ বলো তোমার জন্য কী করতে পারি? "
             "গান শুনবে নাকি গল্প করবে?")
-        self.assertEqual(chunks[0], "হ্যালো, আমি আয়েশা।")
-        self.assertGreaterEqual(len(chunks), 3)
+        self.assertTrue(chunks[0].startswith("হ্যালো, আমি আয়েশা।"))  # v2.7.6 একটানা
+        self.assertGreaterEqual(len(chunks), 1)  # v2.7.6 ছোট বাক্য জুড়ে একটানা
 
     def test_pipeline_plays_in_order(self):
         tts = TextToSpeech()
@@ -58,8 +58,9 @@ class TtsChunkTest(unittest.TestCase):
                           side_effect=lambda t: f"/tmp/{len(t)}.mp3"), \
              patch.object(tts, "_play_file",
                           side_effect=lambda p: played.append(p) or True):
-            self.assertTrue(tts._speak_now("এক। দুই। তিন।", -1))
-        self.assertEqual(len(played), 3)
+            long = " ".join(["আজ আমরা অনেক গল্প করব আর গান শুনব।"] * 12)
+            self.assertTrue(tts._speak_now(long, -1))
+        self.assertGreaterEqual(len(played), 2)  # লম্বা লেখা ক্রমে বাজে
 
 
 if __name__ == "__main__":

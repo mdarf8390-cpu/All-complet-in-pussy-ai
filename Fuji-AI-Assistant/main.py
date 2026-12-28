@@ -99,6 +99,14 @@ class AyeshaApp:
         self._init_reminders()
         self._init_proactive()
         try:
+            # v2.7.6: হারানো package/ভাঙা সেটিংস নিজে ঠিক (পেছনে)
+            from core.self_heal import start_background
+            start_background(on_done=lambda fixed: self.ui_queue.put(
+                ("system", "🔧 নিজে ঠিক করে নিয়েছি: "
+                 + "; ".join(fixed))))
+        except Exception:
+            pass
+        try:
             self.assistant.brain.warm_up()
         except Exception:
             pass
@@ -138,54 +146,51 @@ class AyeshaApp:
     # Dark premium theme (Claude/Gemini-style): deep navy-black background,
     # violet->pink->cyan gradient accents, glassy chat bubbles, chips,
     # one BIG mic toggle.  Same features as before, nothing removed.
-    BG = "#070714"; SURFACE = "#12122A"; SURFACE2 = "#1B1B38"
-    VIOLET = "#8B5CF6"; VIOLET_D = "#6D28D9"; PINK = "#EC4899"
-    CYAN = "#22D3EE"; TEXT = "#F5F3FF"; MUTED = "#A5A3C7"
+    # v2.7.6 Claude-like warm dark + colourful professional bubbles.
+    # Solid colours only: no gradient/animation redraw -> GPU low.
+    BG = "#1F1E1D"; SURFACE = "#262624"; SURFACE2 = "#30302E"
+    SIDEBAR = "#171716"; BORDER = "#3A3A37"
+    VIOLET = "#D97757"; VIOLET_D = "#C15F3C"; PINK = "#D97757"
+    CYAN = "#A3B18A"; TEXT = "#F5F4ED"; MUTED = "#B8B5AD"
+    USER_BUBBLE = "#B4532A"; USER_NAME = "#FFD9C7"      # terracotta
+    AYESHA_BUBBLE = "#26332E"; AYESHA_BORDER = "#3E5C4B"  # deep sage
+    AYESHA_NAME = "#9FD3AE"
 
-    def _gradient_bar(self, parent):
-        """Thin violet->pink->cyan gradient strip (plain tk canvas)."""
-        import tkinter as tk
-        bar = tk.Canvas(parent, height=6, highlightthickness=0, bd=0,
-                        bg=self.BG)
-        bar.pack(fill="x")
-        stops = [(139, 92, 246), (236, 72, 153), (34, 211, 238)]
-        def draw(_e=None):
-            w = max(bar.winfo_width(), 2)
-            bar.delete("all")
-            for x in range(0, w, 4):
-                f = x / w * (len(stops) - 1)
-                i = min(int(f), len(stops) - 2); r = f - i
-                c = tuple(int(stops[i][k] + (stops[i + 1][k] - stops[i][k]) * r)
-                          for k in range(3))
-                bar.create_rectangle(x, 0, x + 4, 6, width=0,
-                                     fill="#%02x%02x%02x" % c)
-        bar.bind("<Configure>", draw)
-        return bar
 
     def _build_ui(self):
+        """v2.7.6: Claude-like layout — left sidebar (brand, new chat,
+        phone connect, memory, voice teach, settings), centred main
+        column, serif greeting + suggestion cards (hide on first
+        message), colourful named bubbles, big rounded composer.
+        All previous features kept; static solid colours, no
+        animation/gradient redraw, so GPU/CPU stay low."""
         try:
             import customtkinter as ctk
-            ctk.set_appearance_mode("dark")  # ultra-advanced dark premium
+            ctk.set_appearance_mode("dark")
             try:
                 ctk.set_default_color_theme("dark-blue")
             except Exception:
                 pass
             self.ctk = ctk
             self.app = ctk.CTk()
-            self.app.title("✨ Ayesha — Ultra Advanced AI Assistant")
+            self.app.title("Ayesha — Ultra Advanced AI Assistant")
             try:
                 _ico = BASE_DIR / "ayesha.ico"
                 if _ico.exists():
                     self.app.iconbitmap(default=str(_ico))
             except Exception:
                 pass
-            self.app.geometry("1100x800")
-            self.app.minsize(900, 640)
+            self.app.geometry("1180x820")
+            self.app.minsize(960, 640)
             self.app.configure(fg_color=self.BG)
-            self._gradient_bar(self.app)
-            # ---- header: Ayesha character + title + status pills ----
-            header = ctk.CTkFrame(self.app, fg_color="transparent")
-            header.pack(padx=24, pady=(16, 2), fill="x")
+
+            # ---------- sidebar ----------
+            side = ctk.CTkFrame(self.app, fg_color=self.SIDEBAR,
+                                corner_radius=0, width=248)
+            side.pack(side="left", fill="y")
+            side.pack_propagate(False)
+            brand = ctk.CTkFrame(side, fg_color="transparent")
+            brand.pack(fill="x", padx=18, pady=(18, 4))
             self._char_img = None
             try:
                 from PIL import Image
@@ -193,142 +198,203 @@ class AyeshaApp:
                 if img_path.exists():
                     self._char_img = ctk.CTkImage(
                         light_image=Image.open(img_path),
-                        dark_image=Image.open(img_path), size=(64, 64))
-                    ctk.CTkLabel(header, image=self._char_img,
-                                 text="").pack(side="left", padx=(0, 14))
+                        dark_image=Image.open(img_path), size=(46, 46))
+                    ctk.CTkLabel(brand, image=self._char_img,
+                                 text="").pack(side="left", padx=(0, 10))
             except Exception:
-                ctk.CTkLabel(header, text="✨", font=("Segoe UI", 40),
+                ctk.CTkLabel(brand, text="✦", font=("Segoe UI", 30),
                              text_color=self.VIOLET).pack(side="left",
-                                                           padx=(0, 14))
-            titles = ctk.CTkFrame(header, fg_color="transparent")
-            titles.pack(side="left")
-            ctk.CTkLabel(titles, text="Ayesha",
-                         font=("Segoe UI", 34, "bold"),
+                                                           padx=(0, 10))
+            bt = ctk.CTkFrame(brand, fg_color="transparent")
+            bt.pack(side="left")
+            ctk.CTkLabel(bt, text="Ayesha", font=("Georgia", 24, "bold"),
                          text_color=self.TEXT).pack(anchor="w")
-            ctk.CTkLabel(
-                titles,
-                text="Ultra Advanced AI · Phone + PC · কথা বললেই উত্তর দেবে",
-                font=("Segoe UI", 13), text_color=self.MUTED).pack(anchor="w")
-            self.connect_btn = ctk.CTkButton(
-                header, text="📱 ফোন কানেক্ট করো", width=190, height=48,
-                corner_radius=50, font=("Segoe UI", 15, "bold"),
-                fg_color="#0891B2", hover_color="#06B6D4",
-                command=self._show_phone_connect)
-            self.connect_btn.pack(side="right", padx=6, pady=10)
-            self.mic_pill = ctk.CTkLabel(
-                header, text="  🌙 মাইক OFF  ", font=("Segoe UI", 13, "bold"),
-                text_color=self.MUTED, fg_color=self.SURFACE2,
-                corner_radius=50)
-            self.mic_pill.pack(side="right", padx=6, pady=14)
-            ctk.CTkLabel(header, text="  ● ONLINE  ",
-                         font=("Segoe UI", 13, "bold"), text_color=self.CYAN,
-                         fg_color=self.SURFACE2,
-                         corner_radius=50).pack(side="right", padx=6, pady=14)
-            # ---- hero greeting (Gemini-style) ----
-            ctk.CTkLabel(self.app, text="হ্যালো, Arafat ✨",
-                         font=("Segoe UI", 26, "bold"),
-                         text_color="#C4B5FD").pack(anchor="w", padx=28,
-                                                     pady=(10, 0))
-            ctk.CTkLabel(self.app,
-                         text="আজ আমি তোমার জন্য কী করতে পারি? মাইক ON করে "
-                              "স্বাভাবিকভাবে কথা বলো — গল্প, আড্ডা, কাজ সব চলবে।",
-                         font=("Segoe UI", 14),
-                         text_color=self.MUTED).pack(anchor="w", padx=28,
-                                                      pady=(2, 6))
-            # ---- suggestion chips ----
-            chips = ctk.CTkFrame(self.app, fg_color="transparent")
-            chips.pack(padx=24, pady=(4, 2), fill="x")
-            for label, cmd in [("📖 গল্প বলো", "একটা গল্প বলো"),
-                               ("😄 কৌতুক বলো", "একটা কৌতুক বলো"),
-                               ("🕐 এখন কয়টা বাজে?", "এখন কয়টা বাজে"),
-                               ("🌐 Chrome খোলো", "ক্রোম খোলো"),
-                               ("🎨 ছবি বানাও", "একটা সুন্দর ছবি বানাও"),
-                               ("💬 কেমন আছো?", "কেমন আছো"),
-                               ("🖥️ PC লক করো", "কম্পিউটার লক করো")]:
-                ctk.CTkButton(
-                    chips, text=label, corner_radius=50, height=38,
-                    font=("Segoe UI", 13), fg_color=self.SURFACE,
-                    text_color="#DDD6FE", border_width=1,
-                    border_color="#3B2E6E", hover_color="#2A1B5E",
-                    command=lambda c=cmd: self._send_text(c),
-                ).pack(side="left", padx=4, pady=2)
-            # ---- chat bubbles area ----
-            self.chat_frame = ctk.CTkScrollableFrame(
-                self.app, fg_color="#0D0D22", corner_radius=24,
-                border_width=1, border_color="#2A2350")
-            self.chat_frame.pack(padx=24, pady=(10, 10), fill="both",
-                                 expand=True)
-            self.chat_box = self.chat_frame  # compat alias
-            # ---- input pill + send + ONE big mic toggle ----
-            row = ctk.CTkFrame(self.app, fg_color="transparent")
-            row.pack(padx=24, pady=(2, 6), fill="x")
-            pill = ctk.CTkFrame(row, fg_color=self.SURFACE, corner_radius=50,
-                                border_width=1, border_color="#4C1D95")
-            pill.pack(side="left", fill="x", expand=True, padx=(0, 10))
-            self.entry = ctk.CTkEntry(
-                pill, placeholder_text="Ask Ayesha… আয়েশাকে কিছু বলো",
-                font=("Segoe UI", 15), height=54, corner_radius=50,
-                fg_color="transparent", border_width=0,
-                text_color=self.TEXT, placeholder_text_color=self.MUTED)
-            self.entry.pack(side="left", fill="x", expand=True, padx=(18, 6))
-            self.entry.bind("<Return>", lambda _e: self._on_send())
-            ctk.CTkButton(pill, text="➤", width=54, height=46,
-                          corner_radius=50, font=("Segoe UI", 18, "bold"),
-                          fg_color=self.VIOLET_D, hover_color=self.VIOLET,
-                          command=self._on_send).pack(side="left", padx=5)
-            self.mic_btn = ctk.CTkButton(
-                row, text="🎤  মাইক ON করো", width=210, height=60,
-                corner_radius=50, font=("Segoe UI", 17, "bold"),
-                fg_color="#DB2777", hover_color="#BE185D",
-                command=self._on_mic)
-            self.mic_btn.pack(side="left")
-            # ---- toggles / voice (all previous features kept) ----
-            toggles = ctk.CTkFrame(self.app, fg_color="transparent")
-            toggles.pack(padx=24, pady=(2, 4), fill="x")
+            ctk.CTkLabel(bt, text="Ultra Advanced AI",
+                         font=("Segoe UI", 11),
+                         text_color=self.MUTED).pack(anchor="w")
+
+            def nav(text, cmd, accent=False):
+                b = ctk.CTkButton(
+                    side, text=text, height=42, corner_radius=12,
+                    anchor="w", font=("Segoe UI", 14, "bold" if accent else "normal"),
+                    fg_color=self.VIOLET_D if accent else "transparent",
+                    hover_color=self.VIOLET if accent else self.SURFACE2,
+                    text_color="#FFFFFF" if accent else self.TEXT,
+                    command=cmd)
+                b.pack(fill="x", padx=14, pady=3)
+                return b
+
+            nav("＋  নতুন চ্যাট", self._new_chat, accent=True)
+            self.connect_btn = nav("📱  ফোন কানেক্ট করো",
+                                   self._show_phone_connect)
+            nav("🧠  মেমোরি", self._open_memory)
+            nav("🎙️  আমার কণ্ঠ শেখাও", self._enroll_voice)
+            nav("➕  আমার ছবি যোগ করো", self._add_my_picture)
+            nav("🛠️  হেল্প বক্স", self._open_help_box)
+
+            ctk.CTkLabel(side, text="সেটিংস", font=("Segoe UI", 11, "bold"),
+                         text_color=self.MUTED).pack(anchor="w", padx=20,
+                                                      pady=(16, 4))
             self.voice_var = ctk.BooleanVar(value=self.voice_on)
-            ctk.CTkSwitch(toggles, text="কণ্ঠ (TTS)", variable=self.voice_var,
+            ctk.CTkSwitch(side, text="কণ্ঠ (TTS)", variable=self.voice_var,
                           progress_color=self.VIOLET,
-                          command=self._toggle_voice).pack(side="left", padx=8)
+                          command=self._toggle_voice).pack(anchor="w",
+                                                            padx=20, pady=4)
             self.avatar_var = ctk.BooleanVar(
                 value=bool(self.settings["floating_avatar"]))
-            ctk.CTkSwitch(toggles, text="ভাসমান আয়েশা",
+            ctk.CTkSwitch(side, text="ভাসমান আয়েশা",
                           variable=self.avatar_var,
                           progress_color=self.VIOLET,
-                          command=self._toggle_avatar).pack(side="left", padx=8)
+                          command=self._toggle_avatar).pack(anchor="w",
+                                                             padx=20, pady=4)
             self.listener_var = ctk.BooleanVar(
                 value=bool(self.settings["listener_enabled"]))
-            ctk.CTkSwitch(
-                toggles,
-                text="সবসময় শোনা (wake word) — Google STT হলে কথা Google-এ যায়",
-                variable=self.listener_var, progress_color=self.PINK,
-                command=self._toggle_listener,
-            ).pack(side="left", padx=8)
+            ctk.CTkSwitch(side, text="সবসময় শোনা (wake word)",
+                          variable=self.listener_var,
+                          progress_color=self.VIOLET,
+                          command=self._toggle_listener).pack(anchor="w",
+                                                               padx=20, pady=4)
+            self.only_mine_var = ctk.BooleanVar(value=self._only_mine_on())
+            ctk.CTkSwitch(side, text="🛡️ শুধু আমার কণ্ঠ",
+                          variable=self.only_mine_var,
+                          progress_color="#4E7260",
+                          command=self._toggle_only_mine).pack(anchor="w",
+                                                                padx=20, pady=4)
+            ctk.CTkLabel(side, text="অন্য মানুষ/গান/শব্দ বাদ যাবে।\n"
+                                    "আগে ‘আমার কণ্ঠ শেখাও’ চাপো।",
+                         font=("Segoe UI", 10), text_color=self.MUTED,
+                         justify="left").pack(anchor="w", padx=20, pady=(0, 6))
+            ctk.CTkLabel(side, text="🎙️ কণ্ঠ বেছে নাও (১৬ মেয়েলি + ২ ছেলেলি)",
+                         font=("Segoe UI", 11, "bold"),
+                         text_color=self.MUTED).pack(anchor="w", padx=20,
+                                                      pady=(10, 2))
             from voice.voices import list_voices
             self.voice_choice = ctk.CTkOptionMenu(
-                toggles, values=[v.name_bn for v in list_voices()],
+                side, values=[v.name_bn for v in list_voices()],
                 fg_color=self.SURFACE2, button_color=self.VIOLET_D,
                 button_hover_color=self.VIOLET, command=self._change_voice)
             current = next((v.name_bn for v in list_voices()
                             if v.key == self.settings["tts_voice_key"]),
                            "কিউট আয়েশা")
             self.voice_choice.set(current)
-            self.voice_choice.pack(side="left", padx=8)
-            ctk.CTkButton(toggles, text="শুনে দেখো", width=90,
-                          corner_radius=50, fg_color=self.SURFACE2,
-                          hover_color="#2A1B5E",
-                          command=self._preview_voice).pack(side="left", padx=4)
-            ctk.CTkButton(toggles, text="🧠 মেমোরি", width=100,
-                          corner_radius=50, fg_color=self.SURFACE2,
-                          hover_color="#2A1B5E",
-                          command=self._open_memory).pack(side="left", padx=4)
-            ctk.CTkButton(toggles, text="➕ আমার ছবি যোগ করো", width=150,
-                          corner_radius=50, fg_color=self.SURFACE2,
-                          hover_color="#2A1B5E",
-                          command=self._add_my_picture).pack(side="left", padx=4)
+            self.voice_choice.pack(fill="x", padx=14, pady=4)
+            vrow = ctk.CTkFrame(side, fg_color="transparent")
+            vrow.pack(fill="x", padx=14, pady=3)
+            ctk.CTkButton(vrow, text="▶ শুনে দেখো", height=36,
+                          corner_radius=12, fg_color=self.SURFACE2,
+                          hover_color=self.BORDER,
+                          command=self._preview_voice).pack(
+                              side="left", fill="x", expand=True, padx=(0, 4))
+            ctk.CTkButton(vrow, text="পরের কণ্ঠ ›", height=36,
+                          corner_radius=12, fg_color=self.SURFACE2,
+                          hover_color=self.BORDER,
+                          command=self._next_voice).pack(
+                              side="left", fill="x", expand=True, padx=(4, 0))
+            ctk.CTkLabel(side, text="● ONLINE · v2.7.6",
+                         font=("Segoe UI", 11, "bold"),
+                         text_color=self.CYAN).pack(side="bottom",
+                                                     anchor="w", padx=20,
+                                                     pady=14)
+
+            # ---------- main column ----------
+            main = ctk.CTkFrame(self.app, fg_color="transparent")
+            main.pack(side="left", fill="both", expand=True)
+            top = ctk.CTkFrame(main, fg_color="transparent")
+            self._topbar = top
+            top.pack(fill="x", padx=28, pady=(14, 0))
+            ctk.CTkLabel(top, text="  Ayesha · Ultra Advanced  ",
+                         font=("Segoe UI", 12, "bold"),
+                         text_color=self.MUTED, fg_color=self.SURFACE2,
+                         corner_radius=50).pack(side="left")
+            self.mic_pill = ctk.CTkLabel(
+                top, text="  🌙 মাইক OFF  ", font=("Segoe UI", 12, "bold"),
+                text_color=self.MUTED, fg_color=self.SURFACE2,
+                corner_radius=50)
+            self.mic_pill.pack(side="right")
+            ctk.CTkLabel(top, text="  ● ONLINE  ",
+                         font=("Segoe UI", 12, "bold"), text_color=self.CYAN,
+                         fg_color=self.SURFACE2,
+                         corner_radius=50).pack(side="right", padx=8)
+
+            self.hero = ctk.CTkFrame(main, fg_color="transparent")
+            self.hero.pack(fill="x", padx=48, pady=(22, 4))
+            ctk.CTkLabel(self.hero, text="✦  হ্যালো, Arafat",
+                         font=("Georgia", 34, "bold"),
+                         text_color=self.TEXT).pack(anchor="w")
+            ctk.CTkLabel(self.hero,
+                         text="আজ আমি তোমার জন্য কী করতে পারি? মাইক ON করে "
+                              "স্বাভাবিকভাবে কথা বলো — গল্প, আড্ডা, কাজ সব চলবে।",
+                         font=("Segoe UI", 14),
+                         text_color=self.MUTED).pack(anchor="w", pady=(4, 14))
+            cards = ctk.CTkFrame(self.hero, fg_color="transparent")
+            cards.pack(fill="x")
+            for i, (label, cmd) in enumerate([
+                    ("📖  গল্প বলো", "একটা গল্প বলো"),
+                    ("🎵  গান বাজাও", "গান বাজাও"),
+                    ("💬  কেমন আছো?", "কেমন আছো"),
+                    ("😄  কৌতুক বলো", "একটা কৌতুক বলো"),
+                    ("🌐  Chrome খোলো", "ক্রোম খোলো"),
+                    ("🎨  ছবি বানাও", "একটা সুন্দর ছবি বানাও")]):
+                ctk.CTkButton(
+                    cards, text=label, height=56, corner_radius=16,
+                    anchor="w", font=("Segoe UI", 14),
+                    fg_color=self.SURFACE, text_color=self.TEXT,
+                    border_width=1, border_color=self.BORDER,
+                    hover_color=self.SURFACE2,
+                    command=lambda c=cmd: self._send_text(c),
+                ).grid(row=i // 3, column=i % 3, sticky="ew",
+                       padx=5, pady=5)
+            for col in range(3):
+                cards.grid_columnconfigure(col, weight=1)
+            self._hero_visible = True
+
+            self.chat_frame = ctk.CTkScrollableFrame(
+                main, fg_color="transparent", corner_radius=0)
+            self.chat_frame.pack(padx=36, pady=(8, 6), fill="both",
+                                 expand=True)
+            self.chat_box = self.chat_frame  # compat alias
+
+            # ---------- composer (Claude-like rounded box) ----------
+            composer = ctk.CTkFrame(main, fg_color=self.SURFACE,
+                                    corner_radius=24, border_width=1,
+                                    border_color=self.BORDER)
+            composer.pack(fill="x", padx=48, pady=(2, 4))
+            self.entry = ctk.CTkEntry(
+                composer, placeholder_text="আয়েশাকে কিছু বলো…",
+                font=("Segoe UI", 16), height=54, corner_radius=24,
+                fg_color="transparent", border_width=0,
+                text_color=self.TEXT, placeholder_text_color=self.MUTED)
+            self.entry.pack(fill="x", padx=14, pady=(8, 0))
+            self.entry.bind("<Return>", lambda _e: self._on_send())
+            crow = ctk.CTkFrame(composer, fg_color="transparent")
+            crow.pack(fill="x", padx=10, pady=(2, 10))
+            ctk.CTkButton(crow, text="＋ ছবি", width=76, height=40,
+                          corner_radius=50, font=("Segoe UI", 13),
+                          fg_color="transparent", text_color=self.MUTED,
+                          border_width=1, border_color=self.BORDER,
+                          hover_color=self.SURFACE2,
+                          command=self._add_my_picture).pack(side="left")
+            ctk.CTkLabel(crow, text="  Ayesha Ultra  ",
+                         font=("Segoe UI", 11, "bold"),
+                         text_color=self.MUTED).pack(side="left", padx=8)
+            ctk.CTkButton(crow, text="↑", width=46, height=46,
+                          corner_radius=50, font=("Segoe UI", 20, "bold"),
+                          fg_color=self.VIOLET_D, hover_color=self.VIOLET,
+                          command=self._on_send).pack(side="right")
+            self.mic_btn = ctk.CTkButton(
+                crow, text="🎤  মাইক ON করো", width=196, height=46,
+                corner_radius=50, font=("Segoe UI", 15, "bold"),
+                fg_color="#C15F3C", hover_color="#A84E32",
+                command=self._on_mic)
+            self.mic_btn.pack(side="right", padx=10)
             self.status_label = ctk.CTkLabel(
-                self.app, text="", font=("Segoe UI", 12),
+                main, text="", font=("Segoe UI", 12),
                 text_color=self.CYAN)
-            self.status_label.pack(pady=(0, 10))
+            self.status_label.pack(pady=(0, 2))
+            ctk.CTkLabel(main,
+                         text="আয়েশা ভুল করতে পারে — গুরুত্বপূর্ণ কাজে যাচাই করে নাও।",
+                         font=("Segoe UI", 10),
+                         text_color=self.MUTED).pack(pady=(0, 10))
         except Exception as exc:  # plain tkinter fallback (also dark)
             logger.warning("CustomTkinter unavailable (%s); using tkinter", exc)
             self._build_ui_tk()
@@ -341,7 +407,7 @@ class AyeshaApp:
         self.chat_frame = None
         self.mic_pill = None
         self.app = tk.Tk()
-        self.app.title("✨ Ayesha — Ultra Advanced AI Assistant")
+        self.app.title("Ayesha — Ultra Advanced AI Assistant")
         try:
             _ico = BASE_DIR / "ayesha.ico"
             if _ico.exists():
@@ -357,8 +423,8 @@ class AyeshaApp:
                  font=("Segoe UI", 14), bg=self.BG,
                  fg=self.MUTED).pack(anchor="w", padx=24, pady=(2, 6))
         tk.Button(self.app, text="📱 ফোন কানেক্ট করো",
-                  font=("Segoe UI", 15, "bold"), bg="#0891B2", fg="white",
-                  activebackground="#06B6D4", relief="flat", padx=20,
+                  font=("Segoe UI", 15, "bold"), bg="#3E5C4B", fg="white",
+                  activebackground="#4E7260", relief="flat", padx=20,
                   pady=10, command=self._show_phone_connect
                   ).pack(anchor="w", padx=24, pady=6)
         chips = tk.Frame(self.app, bg=self.BG)
@@ -367,12 +433,12 @@ class AyeshaApp:
                            ("😄 কৌতুক বলো", "একটা কৌতুক বলো"),
                            ("🕐 কয়টা বাজে?", "এখন কয়টা বাজে"),
                            ("💬 কেমন আছো?", "কেমন আছো")]:
-            tk.Button(chips, text=label, bg=self.SURFACE, fg="#DDD6FE",
-                      activebackground="#2A1B5E", relief="flat", padx=12,
+            tk.Button(chips, text=label, bg=self.SURFACE, fg="#E8E6DC",
+                      activebackground="#3A3A37", relief="flat", padx=12,
                       pady=6, command=lambda c=cmd: self._send_text(c)
                       ).pack(side="left", padx=4)
         self.chat_box = scrolledtext.ScrolledText(
-            self.app, font=("Segoe UI", 13), wrap="word", bg="#0D0D22",
+            self.app, font=("Segoe UI", 13), wrap="word", bg="#262624",
             fg=self.TEXT, insertbackground=self.TEXT, relief="flat")
         self.chat_box.pack(padx=24, pady=12, fill="both", expand=True)
         self.chat_box.configure(state="disabled")
@@ -390,7 +456,7 @@ class AyeshaApp:
                   command=self._on_send).pack(side="left", padx=4)
         self.mic_btn = tk.Button(
             row, text="🎤  মাইক ON করো", font=("Segoe UI", 15, "bold"),
-            bg="#DB2777", fg="white", activebackground="#BE185D",
+            bg="#C15F3C", fg="white", activebackground="#A84E32",
             relief="flat", padx=20, pady=12, command=self._on_mic)
         self.mic_btn.pack(side="left", padx=4)
         toggles = tk.Frame(self.app, bg=self.BG)
@@ -421,7 +487,7 @@ class AyeshaApp:
         menu = tk.OptionMenu(toggles, self.voice_choice_var, *names,
                              command=self._change_voice)
         menu.configure(bg=self.SURFACE2, fg=self.TEXT, relief="flat",
-                       activebackground="#2A1B5E")
+                       activebackground="#3A3A37")
         menu.pack(side="left", padx=8)
         tk.Button(toggles, text="শুনে দেখো", bg=self.SURFACE2, fg=self.TEXT,
                   relief="flat", command=self._preview_voice).pack(
@@ -432,6 +498,17 @@ class AyeshaApp:
         tk.Button(toggles, text="➕ আমার ছবি যোগ করো", bg=self.SURFACE2,
                   fg=self.TEXT, relief="flat",
                   command=self._add_my_picture).pack(side="left", padx=4)
+        tk.Button(toggles, text="🎙️ আমার কণ্ঠ শেখাও", bg=self.SURFACE2,
+                  fg=self.TEXT, relief="flat",
+                  command=self._enroll_voice).pack(side="left", padx=4)
+        tk.Button(toggles, text="＋ নতুন চ্যাট", bg=self.SURFACE2,
+                  fg=self.TEXT, relief="flat",
+                  command=self._new_chat).pack(side="left", padx=4)
+        self.only_mine_var = tk.BooleanVar(value=self._only_mine_on())
+        tk.Checkbutton(toggles, text="🛡️ শুধু আমার কণ্ঠ",
+                       variable=self.only_mine_var,
+                       command=self._toggle_only_mine, **chk).pack(
+                           side="left", padx=8)
         self.status_label = tk.Label(self.app, text="",
                                      font=("Segoe UI", 11), bg=self.BG,
                                      fg=self.CYAN)
@@ -482,7 +559,7 @@ class AyeshaApp:
                      font=("Segoe UI", 13), bg=self.BG, fg=self.MUTED
                      ).pack(padx=24, anchor="w")
             tk.Label(win, text=pin, font=("Segoe UI", 36, "bold"),
-                     bg=self.SURFACE2, fg="#F9A8D4", padx=14, pady=8
+                     bg=self.SURFACE2, fg="#E8B4A0", padx=14, pady=8
                      ).pack(padx=24, pady=8, fill="x")
             def _copy():
                 try:
@@ -508,39 +585,92 @@ class AyeshaApp:
         self._process_async(text)
 
     # ------------------------------------------------------------- helpers
+    def _hide_hero(self):
+        if getattr(self, "_hero_visible", False):
+            try:
+                self.hero.pack_forget()
+            except Exception:
+                pass
+            self._hero_visible = False
+
+    def _new_chat(self):
+        """＋ নতুন চ্যাট: বাবল মুছে hero আবার দেখাও (মেমোরি থাকে)।"""
+        frame = getattr(self, "chat_frame", None)
+        if getattr(self, "ctk", None) is not None and frame is not None:
+            for child in list(frame.winfo_children()):
+                child.destroy()
+            if not getattr(self, "_hero_visible", False):
+                try:
+                    self.hero.pack(fill="x", padx=48, pady=(22, 4),
+                                   after=self._topbar)
+                    self._hero_visible = True
+                except Exception:
+                    pass
+        else:
+            try:
+                self.chat_box.configure(state="normal")
+                self.chat_box.delete("1.0", "end")
+                self.chat_box.configure(state="disabled")
+            except Exception:
+                pass
+        self._set_status("নতুন চ্যাট শুরু হলো")
+
+    def _copy_text(self, text: str):
+        try:
+            self.app.clipboard_clear()
+            self.app.clipboard_append(str(text))
+            self._set_status("কপি হয়ে গেছে ✓")
+        except Exception:
+            pass
+
     def _append(self, who: str, text: str):
-        """Chat bubble: user right (violet), Ayesha left (dark glass).
-        Heard voice text shows as a 🎤 bubble so he sees what was heard."""
+        """Colourful professional named bubbles: আরাফাত = terracotta
+        (right), আয়েশা = deep sage (left), name chip on every
+        bubble, copy button under Ayesha's.  Solid colours only."""
+        is_user = "তুমি" in who
+        if is_user:
+            self._hide_hero()
         frame = getattr(self, "chat_frame", None)
         if getattr(self, "ctk", None) is not None and frame is not None:
             ctk = self.ctk
-            is_user = "তুমি" in who
+            name = "🎤 আরাফাত" if "🎤" in who else \
+                ("আরাফাত" if is_user else "✨ আয়েশা")
             row = ctk.CTkFrame(frame, fg_color="transparent")
-            row.pack(fill="x", padx=14, pady=6)
+            row.pack(fill="x", padx=10, pady=6)
             bubble = ctk.CTkFrame(
                 row, corner_radius=20,
-                fg_color=self.VIOLET_D if is_user else self.SURFACE2,
-                border_width=0 if is_user else 1, border_color="#3B2E6E")
+                fg_color=self.USER_BUBBLE if is_user else self.AYESHA_BUBBLE,
+                border_width=1,
+                border_color=self.VIOLET if is_user else self.AYESHA_BORDER)
             bubble.pack(side="right" if is_user else "left",
-                        padx=(140, 0) if is_user else (0, 140))
+                        padx=(160, 0) if is_user else (0, 160))
             ctk.CTkLabel(
-                bubble, text=who if is_user else "✨ আয়েশা",
-                font=("Segoe UI", 11, "bold"),
-                text_color="#DDD6FE" if is_user else self.CYAN,
+                bubble, text=name, font=("Segoe UI", 11, "bold"),
+                text_color=self.USER_NAME if is_user else self.AYESHA_NAME,
             ).pack(anchor="w", padx=16, pady=(10, 0))
             ctk.CTkLabel(
                 bubble, text=str(text), font=("Segoe UI", 14),
                 text_color="#FFFFFF" if is_user else self.TEXT,
-                wraplength=600, justify="left",
-            ).pack(anchor="w", padx=16, pady=(2, 12))
+                wraplength=620, justify="left",
+            ).pack(anchor="w", padx=16, pady=(2, 6 if not is_user else 12))
+            if not is_user:
+                ctk.CTkButton(
+                    bubble, text="⧉ কপি", width=64, height=26,
+                    corner_radius=50, font=("Segoe UI", 11),
+                    fg_color="transparent", text_color=self.MUTED,
+                    hover_color=self.SURFACE2,
+                    command=lambda t=str(text): self._copy_text(t),
+                ).pack(anchor="w", padx=12, pady=(0, 8))
             try:
                 self.app.after(
                     60, lambda: frame._parent_canvas.yview_moveto(1.0))
             except Exception:
                 pass
             return
+        name = "🎤 আরাফাত" if "🎤" in who else \
+            ("আরাফাত" if is_user else "✨ আয়েশা")
         self.chat_box.configure(state="normal")
-        self.chat_box.insert("end", f"{who}: {text}\n\n")
+        self.chat_box.insert("end", f"{name}: {text}\n\n")
         self.chat_box.see("end")
         self.chat_box.configure(state="disabled")
 
@@ -553,22 +683,26 @@ class AyeshaApp:
                 if getattr(self, "ctk", None) is not None:
                     btn.configure(
                         text=label,
-                        fg_color="#DC2626" if enabled else "#DB2777",
-                        hover_color="#B91C1C" if enabled else "#BE185D")
+                        fg_color="#DC2626" if enabled else "#C15F3C",
+                        hover_color="#B91C1C" if enabled else "#A84E32")
                 else:
                     btn.config(text=label,
-                               bg="#DC2626" if enabled else "#DB2777")
+                               bg="#DC2626" if enabled else "#C15F3C")
             pill = getattr(self, "mic_pill", None)
             if pill is not None:
                 pill.configure(
                     text="  🟢 শুনছি… কথা বলো  " if enabled
                     else "  🌙 মাইক OFF  ",
-                    text_color="#4ADE80" if enabled else self.MUTED)
+                    text_color="#9FD3AE" if enabled else self.MUTED)
         except Exception:
             pass
 
     def _say_system(self, text: str):
-        self._append("আয়েশা", text)
+        # Safe from any thread (voice listener calls this too).
+        if threading.current_thread() is threading.main_thread():
+            self._append("আয়েশা", text)
+        else:
+            self.ui_queue.put(("system", text))
 
     def _set_status(self, text: str):
         try:
@@ -598,6 +732,8 @@ class AyeshaApp:
                     self._set_emotion(result.get("emotion", "happy"))
                     self._execute_reply_actions(result)
                     self._set_status("")
+                elif kind == "system":
+                    self._append("আয়েশা", payload)
                 elif kind == "user":
                     self._append("🎤 তুমি (শুনেছি)", payload)
                 elif kind == "status":
@@ -608,7 +744,7 @@ class AyeshaApp:
                     self._ask_confirmation(payload)
         except queue.Empty:
             pass
-        self.app.after(50, self._poll_queue)
+        self.app.after(80, self._poll_queue)  # v2.7.6: কম CPU wakeup
 
     def _execute_reply_actions(self, result):
         for action in result.get("actions", []) or []:
@@ -687,8 +823,20 @@ class AyeshaApp:
         try:
             from voice.tts import TextToSpeech
             self.tts = TextToSpeech(voice=self.settings["tts_voice"])
-            self.tts.pitch = self.settings.get("tts_pitch", 35)
-            self.tts.rate = 150 + round(self.settings.get("tts_rate_percent", 8) * 1.5)
+            # v2.7.6: কণ্ঠের তালিকার স্বাভাবিক pitch/rate-ই চলবে —
+            # পুরনো সেভ করা চিকন/ধীর মান আর নয়।
+            try:
+                from voice.voices import get_voice
+                opt = get_voice(self.settings.get("tts_voice_key", ""))
+                if opt is not None:
+                    self.settings["tts_voice"] = opt.edge_voice
+                    self.tts.voice = opt.edge_voice
+                    self.settings["tts_pitch"] = opt.pitch_hz
+                    self.settings["tts_rate_percent"] = opt.rate_percent
+            except Exception:
+                pass
+            self.tts.pitch = self.settings.get("tts_pitch", 18)
+            self.tts.rate = 150 + round(self.settings.get("tts_rate_percent", 12) * 1.5)
             # সাধারণ লাইন আগেই তৈরি — বলার সময় দেরি নেই
             self.tts.prewarm([
                 "হ্যালো, আমি আয়েশা।", "শুনতেছি।", "আচ্ছা, করতেছি।",
@@ -733,6 +881,17 @@ class AyeshaApp:
             self._apply_voice_option(option)
             self._preview_voice()
 
+    def _next_voice(self):
+        from voice.voices import next_voice
+        option = next_voice(self.settings.get("tts_voice_key", ""))
+        self._apply_voice_option(option)
+        try:
+            self.voice_choice.set(option.name_bn)
+        except Exception:
+            pass
+        self._say_system(f"কণ্ঠ বদলে দিলাম: {option.name_bn}")
+        self._preview_voice()
+
     def _preview_voice(self):
         from voice.voices import PREVIEW_LINE
         was_on = self.voice_on
@@ -766,6 +925,17 @@ class AyeshaApp:
             logger.debug("memory window failed: %s", exc)
             self._say_system("মেমোরির জানালা খুলতে পারলাম না।")
 
+    def _open_help_box(self):
+        """🛠️ হেল্প বক্স: প্রস্তাব -> অনুমতি -> ব্যাকআপ+টেস্ট+বদল।"""
+        try:
+            from ui.help_box_window import open_help_box
+            open_help_box(parent=self.app,
+                          on_message=lambda t: self.ui_queue.put(
+                              ("system", t)))
+        except Exception as exc:
+            logger.debug("help box failed: %s", exc)
+            self._say_system("হেল্প বক্স খুলতে পারলাম না।")
+
     def _add_my_picture(self):
         """'আমার ছবি যোগ করো' button: own picture -> new character."""
         if self.avatar is None:
@@ -775,6 +945,74 @@ class AyeshaApp:
             self.avatar.add_custom_picture()
         else:
             self._say_system("আগে ভাসমান আয়েশা চালু করো, তারপর ছবি যোগ করো।")
+
+
+    # ------------------------------------------------- শুধু আমার কণ্ঠ
+    def _only_mine_on(self) -> bool:
+        try:
+            from voice.speaker import only_mine
+            return bool(only_mine())
+        except Exception:
+            return False
+
+    def _toggle_only_mine(self):
+        try:
+            from voice.speaker import is_enrolled, set_only_mine
+            if not is_enrolled():
+                self.only_mine_var.set(False)
+                self._say_system("আগে ‘🎙️ আমার কণ্ঠ শেখাও’ চাপো — "
+                                 "তারপর শুধু তোমার কণ্ঠই শুনব।")
+                return
+            on = bool(self.only_mine_var.get())
+            set_only_mine(on)
+            self._say_system("🛡️ শুধু তোমার কণ্ঠ শুনব — অন্য মানুষ, গান "
+                             "আর আশপাশের শব্দ বাদ।" if on else
+                             "শুধু-আমার-কণ্ঠ বন্ধ — এখন সব শুনব।")
+        except Exception as exc:
+            logger.debug("only-mine toggle failed: %s", exc)
+
+    def _enroll_voice(self):
+        """🎙️ আমার কণ্ঠ শেখাও: ৮ সেকেন্ড শুনে ছাপ শেখা (ফোনের মতো)।"""
+        if getattr(self, "_enrolling", False):
+            return
+        self._enrolling = True
+        was_listening = bool(self.settings.get("listener_enabled"))
+        if was_listening:
+            self._set_listener(False)
+        self._say_system("🎙️ কণ্ঠ শেখাচ্ছি — এখন ৮ সেকেন্ড ধরে তিনবার বলো: "
+                         "‘আয়েশা, আমি আরাফাত, আমার কথা শোনো।’")
+        self._set_status("🎙️ শুনছি… তিনবার বলো")
+
+        def worker():
+            ok = False
+            try:
+                import time as _t; _t.sleep(0.7)  # listener মাইক ছাড়ুক
+                from voice.speaker import enroll
+                from voice.stt import SpeechToText
+                pcm = SpeechToText().record_seconds(8.0)
+                ok = bool(enroll(pcm))
+            except Exception as exc:
+                logger.warning("voice enroll failed: %s", exc)
+            def done():
+                self._enrolling = False
+                try:
+                    self.only_mine_var.set(self._only_mine_on())
+                except Exception:
+                    pass
+                self._say_system(
+                    "✅ তোমার কণ্ঠ শিখে ফেলেছি! এখন থেকে শুধু তোমার "
+                    "কথাই শুনব — অন্য মানুষ, গান আর আশপাশের শব্দ বাদ।"
+                    if ok else
+                    "কণ্ঠটা ঠিকমতো শিখতে পারলাম না — শব্দ কম থাকতে "
+                    "আবার ‘আমার কণ্ঠ শেখাও’ চাপো আর জোরে বলো।")
+                self._set_status("")
+                if was_listening:
+                    self._set_listener(True, conversation=True)
+            try:
+                self.app.after(0, done)
+            except Exception:
+                done()
+        threading.Thread(target=worker, daemon=True).start()
 
     def _toggle_voice(self):
         self.voice_on = bool(self.voice_var.get())
@@ -913,6 +1151,7 @@ class AyeshaApp:
         friendly = {"listening": "🟢 শুনছি… কথা বলো",
                     "awake": "🟢 শুনছি…",
                     "idle": "🌙 ঘুমিয়ে আছে — আয়েশা বলে ডাকো",
+                    "ignored": "🛡️ অন্য কণ্ঠ/শব্দ বাদ দিলাম — শুধু তোমারটাই শুনছি",
                     "error": f"⚠️ মাইক সমস্যা: {detail}"}.get(state, state)
         self.ui_queue.put(("status", friendly))
         if state == "awake" and str(detail).strip().endswith("wake word"):
@@ -953,6 +1192,64 @@ class AyeshaApp:
         self._append("আয়েশা", "শুনতেছি" if enabled else "ঠিক আছে, মাইক বন্ধ করলাম।")
 
     def _process_async(self, text: str):
+        low = (text or "").strip()
+        if "হেল্প বক্স" in low:
+            try:
+                self.app.after(0, self._open_help_box)
+            except Exception:
+                self._open_help_box()
+            return
+        if any(p in low for p in ("আমার কণ্ঠ শেখাও", "আমার কণ্ঠ শেখো",
+                                  "কণ্ঠ শেখাও", "আমার গলা শেখো")):
+            self._enroll_voice()
+            return
+        if "শুধু আমার কণ্ঠ বন্ধ" in low or "আমার কণ্ঠ বন্ধ করো" in low:
+            try:
+                from voice.speaker import set_only_mine
+                set_only_mine(False)
+                self.only_mine_var.set(False)
+            except Exception:
+                pass
+            self._say_system("শুধু-আমার-কণ্ঠ বন্ধ — এখন সব শুনব।")
+            return
+        if "শুধু আমার কণ্ঠ" in low or "শুধু আমার কথা শোনো" in low:
+            try:
+                self.only_mine_var.set(True)
+            except Exception:
+                pass
+            self._toggle_only_mine()
+            return
+        if "ভয়েস" in low or "কণ্ঠ" in low:
+            # নাম ধরে কণ্ঠ: "রূপসী ভয়েস দাও" / "কণ্ঠ বদলাও" = পরেরটা
+            try:
+                from voice.voices import list_voices
+                named = next((v for v in list_voices()
+                              if v.name_bn.split(" ")[0] in low
+                              and "বদলাও" not in low), None)
+            except Exception:
+                named = None
+            if named is not None:
+                self._apply_voice_option(named)
+                try:
+                    self.voice_choice.set(named.name_bn)
+                except Exception:
+                    pass
+                self._say_system(f"কণ্ঠ বদলে দিলাম: {named.name_bn}")
+                self._preview_voice()
+                return
+            if "বদলাও" in low:
+                self._next_voice()
+                return
+        if "কণ্ঠ ভুলে যাও" in low:
+            try:
+                from voice.speaker import forget
+                forget()
+                self.only_mine_var.set(False)
+            except Exception:
+                pass
+            self._say_system("তোমার কণ্ঠের ছাপ মুছে ফেললাম। আবার শেখাতে "
+                             "বলো ‘আমার কণ্ঠ শেখাও’।")
+            return
         if self.tts is not None:
             try:
                 self.tts.stop()  # barge-in: he can interrupt anytime

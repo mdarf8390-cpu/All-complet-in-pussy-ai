@@ -148,6 +148,11 @@ class SpeechToText:
         #: e.g. Google) and RMS of the last captured audio.
         self.last_confidence: Optional[float] = None
         self.last_audio_rms: float = 0.0
+        #: v2.7.6 শুধু-আমার-কণ্ঠ গেট: শেষ শোনা কাঁচা PCM + রায়।
+        self.last_pcm: bytes = b""
+        self.last_speaker_verdict: str = "unknown"
+        self.last_speaker_score: Optional[float] = None
+        self.last_speaker_rejected: bool = False
         self._running = False
         self._whisper_model = None      # loaded lazily, cached
         self._vosk_model = None
@@ -245,6 +250,50 @@ class SpeechToText:
         return self._transcribe_pcm_with_retries(
             pcm, sample_rate, self.max_retries)
 
+    def _speaker_gate(self, pcm: bytes) -> bool:
+        """True = অন্য কণ্ঠ/শব্দ, বাদ দাও (ফোনের মতোই)।  ছাপ
+        শেখানো না থাকলে বা সন্দেহ হলে কখনো বাদ নয় (fail-open)।
+        STT-তে পাঠানোর আগেই বাদ, তাই অন্যের কথা মস্তিষ্কে যায় না।"""
+        self.last_pcm = pcm or b""
+        self.last_speaker_rejected = False
+        try:
+            from .speaker import verdict
+            kind, sim = verdict(pcm)
+        except Exception:
+            kind, sim = "unknown", None
+        self.last_speaker_verdict, self.last_speaker_score = kind, sim
+        if kind == "other":
+            self.last_speaker_rejected = True
+            logger.info("অন্য কণ্ঠ/শব্দ বাদ (মিল %.2f)", sim or 0.0)
+            return True
+        return False
+
+    def record_seconds(self, seconds: float = 8.0) -> bytes:
+        """কণ্ঠ শেখানোর জন্য সরাসরি 16kHz mono PCM রেকর্ড।"""
+        try:
+            import pyaudio
+        except ImportError:
+            raise _err("PyAudio ইনস্টল নেই — pip install PyAudio",
+                       "PyAudio is not installed: pip install PyAudio")
+        chunk = int(SAMPLE_RATE * 0.03)
+        pa = pyaudio.PyAudio()
+        try:
+            stream = pa.open(format=pyaudio.paInt16, channels=1,
+                             rate=SAMPLE_RATE, input=True,
+                             frames_per_buffer=chunk)
+        except OSError as exc:
+            pa.terminate()
+            raise _err(f"মাইক্রোফোন খোলা যাচ্ছে না: {exc}",
+                       f"Could not open the microphone: {exc}")
+        frames = []
+        try:
+            for _ in range(max(1, int(seconds / 0.03))):
+                frames.append(stream.read(chunk,
+                                          exception_on_overflow=False))
+        finally:
+            stream.stop_stream(); stream.close(); pa.terminate()
+        return b"".join(frames)
+
     def _transcribe_pcm_with_retries(self, pcm: bytes, sample_rate: int,
                                      retries: int) -> str:
         """Transcribe PCM, retrying variants of the same audio.
@@ -256,6 +305,8 @@ class SpeechToText:
         """
         from .audio_processing import enhance_pcm, has_speech_energy, rms
         self.last_audio_rms = rms(pcm)
+        if sample_rate == SAMPLE_RATE and self._speaker_gate(pcm):
+            return ""   # অন্য কণ্ঠ/শব্দ — STT-তেই যাবে না
         had_energy = has_speech_energy(pcm)
         enhanced = {}
 
@@ -376,6 +427,8 @@ class SpeechToText:
         except Exception:
             pcm = b""
         self.last_audio_rms = rms(pcm) if pcm else 0.0
+        if pcm and self._speaker_gate(pcm):
+            return ""   # অন্য কণ্ঠ/শব্দ — Google-এও যাবে না
         had_energy = bool(pcm) and has_speech_energy(pcm)
 
         def attempt(index: int) -> str:

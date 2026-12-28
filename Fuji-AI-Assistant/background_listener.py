@@ -274,9 +274,13 @@ class WakeWordListener:
                 self.tts.speak(self.prompt, blocking=True)
             except Exception:
                 logger.exception("Wake prompt TTS failed")
-        return self.stt.listen_once(
+        text = self.stt.listen_once(
             timeout=self.command_timeout,
             phrase_time_limit=self.phrase_time_limit)
+        if getattr(self.stt, "last_speaker_rejected", False):
+            self._set_state("ignored", "অন্য কণ্ঠ/শব্দ বাদ")
+            return ""
+        return text
 
     def _run(self) -> None:
         from voice.stt import SpeechUnavailableError
@@ -301,6 +305,11 @@ class WakeWordListener:
                     # explicitly configured) -> text wake-word check.
                     text = self.stt.listen_once(
                         timeout=5, phrase_time_limit=self.phrase_time_limit)
+                    if getattr(self.stt, "last_speaker_rejected", False):
+                        # v2.7.6: অন্য মানুষ/গান/আশপাশের শব্দ —
+                        # জাগবেও না, উত্তরও দেবে না, শুধু বাদ।
+                        self._set_state("ignored", "অন্য কণ্ঠ/শব্দ বাদ")
+                        continue
                     if text:
                         logger.debug("Heard: %s", text)
                         from voice.wake_word import contains_off_word

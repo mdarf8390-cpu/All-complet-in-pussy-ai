@@ -15,7 +15,7 @@ class InstantVoiceTest(unittest.TestCase):
         chunks = _split_chunks(
             "হ্যালো আরাফাত, আজ তোমার দিনটা কেমন যাচ্ছে বলো তো, "
             "আমি তোমার জন্য অনেক কিছু করতে পারি।")
-        self.assertLessEqual(len(chunks[0]), 40)
+        self.assertLessEqual(len(chunks[0]), 170)  # v2.7.6 পুরো বাক্য, ভাঙা নয়
 
     def test_hedged_synth_fast_fallback_wins(self):
         from voice.tts import TextToSpeech

@@ -46,6 +46,31 @@ def _pitch(frame: Sequence[float]) -> Tuple[float, float]:
     energy = sum(v * v for v in frame)
     if energy <= 0:
         return 0.0, 0.0
+    # v2.7.6: numpy autocorrelation — pure-Python pitch cost ~seconds
+    # per phrase (CPU + reply delay).  Same maths, ~100x faster.
+    try:
+        import numpy as _np
+        x = _np.asarray(frame, dtype=float)
+        x = x - x.mean()
+        lo, hi = SAMPLE_RATE // 400, SAMPLE_RATE // 70
+        corr = _np.correlate(x, x, mode="full")[FRAME - 1:]
+        sq = _np.concatenate(([0.0], _np.cumsum(x * x)))
+        e1 = sq[FRAME - lo:FRAME - hi - 1:-1] if False else None
+        lags = _np.arange(lo, hi + 1)
+        a = sq[FRAME - lags]              # energy of x[:FRAME-lag]
+        b = sq[FRAME] - sq[lags]          # energy of x[lag:]
+        denom = _np.sqrt(a * b)
+        norm = _np.where(denom > 0, corr[lags] / _np.maximum(denom, 1e-12), 0.0)
+        best_i = int(_np.argmax(norm)); best = float(norm[best_i])
+        best_lag = int(lags[best_i])
+        if best_lag <= 0 or best <= 0:
+            return 0.0, 0.0
+        for i in range(best_i):           # octave guard, as before
+            if norm[i] >= best * 0.92:
+                best_lag = int(lags[i]); break
+        return SAMPLE_RATE / best_lag, best
+    except Exception:
+        pass
     best_lag, best = -1, 0.0
     for lag in range(SAMPLE_RATE // 400, SAMPLE_RATE // 70 + 1):
         corr = sum(frame[j] * frame[j + lag] for j in range(FRAME - lag))
@@ -159,11 +184,84 @@ def enroll(pcm) -> bool:
     feat = features(pcm)
     if feat is None:
         return False
+    _write_state({"template": feat[0], "only_mine": True})
+    return True
+
+
+def _read_state() -> dict:
+    try:
+        with open(_data_path(), encoding="utf-8") as fh:
+            return json.load(fh) or {}
+    except Exception:
+        return {}
+
+
+def _write_state(data: dict) -> None:
     path = _data_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump({"template": feat[0], "only_mine": True}, fh)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+    os.replace(tmp, path)
+
+
+def is_enrolled() -> bool:
+    tpl = _read_state().get("template")
+    return bool(tpl and len(tpl) == 10)
+
+
+def only_mine() -> bool:
+    """শুধু আমার কণ্ঠ গেট চালু কিনা (শেখানো থাকলে ডিফল্ট চালু)।"""
+    return bool(_read_state().get("only_mine", True)) and is_enrolled()
+
+
+def set_only_mine(enabled: bool) -> bool:
+    data = _read_state()
+    if not data.get("template"):
+        return False
+    data["only_mine"] = bool(enabled)
+    _write_state(data)
     return True
+
+
+def forget() -> None:
+    try:
+        os.unlink(_data_path())
+    except OSError:
+        pass
+
+
+def threshold() -> float:
+    try:
+        return float(os.environ.get("AYESHA_VOICE_THRESHOLD", "0.30"))
+    except ValueError:
+        return 0.30
+
+
+def score(pcm) -> Optional[float]:
+    """মিলের মাপ 0..1, মাপা না গেলে None।"""
+    tpl = load_template()
+    if tpl is None:
+        return None
+    feat = features(pcm)
+    if feat is None:
+        return None
+    return similarity(feat[0], tpl)
+
+
+def verdict(pcm) -> Tuple[str, Optional[float]]:
+    """('owner'|'other'|'unknown', score) — ফোনের VoicePrint-এর মতো।
+
+    'other' শুধু তখনই, যখন ছাপ শেখানো আছে, গেট চালু, যথেষ্ট
+    voiced ফ্রেম মাপা গেছে এবং মিল স্পষ্টভাবে কম — অর্থাৎ অন্য
+    মানুষ/গানের কথা/আশপাশের শব্দ।  সন্দেহ হলে 'unknown' =
+    শুনবে (fail-open), আরাফাত কখনো আটকাবে না।"""
+    if not only_mine():
+        return "unknown", None
+    sim = score(pcm)
+    if sim is None:
+        return "unknown", None
+    return ("owner" if sim >= threshold() else "other"), sim
 
 
 def is_owner(pcm, threshold: float = 0.30) -> bool:

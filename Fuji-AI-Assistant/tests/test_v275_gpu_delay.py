@@ -47,7 +47,7 @@ class GpuDelayTest(unittest.TestCase):
     def test_tts_hedge_and_first_chunk(self):
         from voice.tts import _split_chunks
         chunks = _split_chunks("হ্যালো আরাফাত, আজ তোমার দিনটা কেমন যাচ্ছে বলো তো, আমি আছি।")
-        self.assertLessEqual(len(chunks[0]), 32)
+        self.assertLessEqual(len(chunks[0]), 170)  # v2.7.6 পুরো বাক্য, ভাঙা নয়
         src = (ROOT/"voice/tts.py").read_text(encoding="utf-8")
         self.assertIn("timeout=0.35 if not hedged", src)
 

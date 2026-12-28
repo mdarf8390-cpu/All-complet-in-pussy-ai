@@ -46,6 +46,7 @@ log = logging.getLogger("ayesha.bootstrap")
 REQUIRED_PACKAGES = {
     "customtkinter": "customtkinter",
     "Pillow": "PIL",
+    "numpy": "numpy",
     "edge-tts": "edge_tts",
     "SpeechRecognition": "speech_recognition",
     "PyAudio": "pyaudio",
@@ -300,6 +301,13 @@ def main(argv=None) -> int:
         return 0
 
     python = ensure_venv()
+    try:  # v2.7.6: ভাঙা/হারানো সেটিংস নিজে ঠিক (ব্যাকআপসহ)
+        sys.path.insert(0, str(BASE_DIR))
+        from core.self_heal import heal_folders, heal_settings
+        for fixed in heal_settings() + heal_folders():
+            say(f"  🔧 {fixed}")
+    except Exception as exc:
+        say(f"  সেটিংস পরীক্ষা করা গেল না: {exc}")
     install_packages(python, args.yes, args.with_optional)
     ensure_ollama(args.yes)
     ensure_offline_stt(python, args.yes)

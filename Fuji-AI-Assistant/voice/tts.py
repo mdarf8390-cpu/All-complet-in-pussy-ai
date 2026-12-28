@@ -92,6 +92,16 @@ class TextToSpeech:
             generation = self._generation
             self._ensure_worker()
         self._queue.put((text, on_start, on_done, done, result, generation))
+        # v2.7.6 prefetch: বর্তমান বাক্য বাজার সময়ই পরেরটা তৈরি —
+        # বাক্যের মাঝে ভাঙা ফাঁক আর পড়বে না।
+        def _prefetch(t=text):
+            try:
+                for chunk in _split_chunks(t):
+                    self._synthesize_cached(chunk)
+            except Exception:
+                pass
+        threading.Thread(target=_prefetch, daemon=True,
+                         name="ayesha-tts-prefetch").start()
         if blocking:
             done.wait()
             return bool(result.get("ok"))
@@ -513,7 +523,7 @@ class TextToSpeech:
             if self._mci_alias != alias:
                 return True  # stop() / barge-in
             while self._mci_alias == alias and mode() == "playing":
-                time.sleep(0.05)
+                time.sleep(0.02)
             return True
         except Exception:
             return False
@@ -650,34 +660,35 @@ def _clean_for_speech(text) -> str:
     return text.strip(" \t\r\n-–—")
 
 
-def _split_chunks(text: str, first_max: int = 26,
-                  max_len: int = 160) -> list:
-    """বাক্য ধরে ভাগ; প্রথম অংশ ছোট যাতে কণ্ঠ তাড়াতাড়ি শুরু হয়।"""
+def _split_chunks(text: str, first_max: int = 170,
+                  max_len: int = 170) -> list:
+    """v2.7.6 স্বাভাবিক মানুষের মতো একটানা কথা: পুরো বাক্য এক
+    chunk-এ, ছোট ছোট বাক্য জুড়ে একসাথে — আগে প্রথম অংশ ২৬
+    অক্ষরে কেটে ফেলায় কথা ভাঙা ভাঙা শোনাত, প্রতি টুকরোয়
+    সুর নতুন করে শুরু হতো আর মাঝে ফাঁক পড়ত।  শুধু খুব লম্বা
+    বাক্য (>170) কমায় ভাগ হয়।  পরের chunk আগেই তৈরি থাকে
+    (speak()-এর prefetch), তাই দেরিও বাড়ে না।"""
     text = re.sub(r"\s+", " ", (text or "")).strip()
     if not text:
         return []
-    parts = re.split(r"(?<=[।.!?])\s+", text)
+    parts = [p.strip() for p in re.split(r"(?<=[।.!?])\s+", text)
+             if p.strip()]
     chunks: list = []
     for part in parts:
-        part = part.strip()
         while len(part) > max_len:
             cut = max(part.rfind(",", 0, max_len),
                       part.rfind("،", 0, max_len),
                       part.rfind(" ", 0, max_len))
-            if cut < 20:
+            if cut < 40:
                 cut = max_len
             chunks.append(part[:cut + 1].strip())
             part = part[cut + 1:].strip()
-        if part:
+        if not part:
+            continue
+        if chunks and len(chunks[-1]) + 1 + len(part) <= max_len:
+            chunks[-1] = chunks[-1] + " " + part   # ছোট বাক্য জুড়ে একটানা
+        else:
             chunks.append(part)
-    # প্রথম chunk লম্বা হলে কমায় ভেঙে ছোট করি
-    if chunks and len(chunks[0]) > first_max:
-        first = chunks[0]
-        cut = max(first.rfind(",", 0, first_max),
-                  first.rfind(" ", 0, first_max))
-        if cut >= 10:
-            chunks = [first[:cut + 1].strip(),
-                      first[cut + 1:].strip()] + chunks[1:]
     return [c for c in chunks if c]
 
 
