@@ -367,7 +367,8 @@ class AyeshaAssistant:
         return None
 
     def process(self, text: str,
-                confirm_callback: Optional[Callable[[str], bool]] = None) -> Dict[str, Any]:
+                confirm_callback: Optional[Callable[[str], bool]] = None,
+                on_reply_sentence=None) -> Dict[str, Any]:
         """Process one user utterance.
 
         Returns dict: reply, intent, goal, emotion, actions (results),
@@ -435,6 +436,17 @@ class AyeshaAssistant:
                 return result
         except Exception as exc:
             logger.debug("movement/voice layer skipped: %s", exc)
+        if any(p in text for p in ("মেমোরি দেখাও", "মেমোরি খোলো",
+                                   "মেমোরি বদলাও", "মেমোরি মুছো",
+                                   "memory দেখাও", "memory খোলো")):
+            result = {"reply": "মেমোরির জানালা খুলছি — ওখানে দেখতে, "
+                               "যোগ করতে, বদলাতে আর মুছতে পারবে।",
+                      "intent": "memory_window", "goal": "Memory UI",
+                      "emotion": "happy",
+                      "actions": [{"action": "open_memory_window"}],
+                      "requires_confirmation": False}
+            self._remember(text, result["reply"])
+            return result
         pc_result = self._handle_pc_command(text, confirm)
         if pc_result is not None:
             self._remember(text, pc_result["reply"])
@@ -450,7 +462,20 @@ class AyeshaAssistant:
 
         if decision.intent == "chat":
             emotion = "thinking"
-            reply = self.brain.ask_text(text)
+            if on_reply_sentence is not None:
+                # v2.7.5: speak/show each sentence as it lands
+                # instead of waiting for the whole reply (the old
+                # ask_text join was 1-2s of the perceived delay).
+                parts = []
+                for sentence in self.brain.ask_stream(text):
+                    parts.append(sentence)
+                    try:
+                        on_reply_sentence(sentence)
+                    except Exception:
+                        pass
+                reply = " ".join(parts).strip()
+            else:
+                reply = self.brain.ask_text(text)
             emotion = "happy"
         elif decision.intent == "dangerous":
             # Never execute; ask first, and even then the engine blocks
@@ -471,6 +496,8 @@ class AyeshaAssistant:
 
         self._remember(text, reply)
         return {
+            "streamed": bool(on_reply_sentence is not None
+                             and decision.intent == "chat"),
             "reply": reply,
             "intent": decision.intent,
             "goal": decision.goal,

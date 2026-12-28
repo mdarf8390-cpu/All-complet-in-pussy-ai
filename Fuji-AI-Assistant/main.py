@@ -102,6 +102,18 @@ class AyeshaApp:
             self.assistant.brain.warm_up()
         except Exception:
             pass
+        try:
+            # v2.7.5: GitHub থেকে নিরাপদে নিজে আপডেট (৬ ঘণ্টা পরপর,
+            # ব্যাকআপসহ; ডেটা/সেটিংসে হাত নয়)। নতুন কোড পরের
+            # চালুতে কাজ করবে।
+            from core.self_update import start_periodic
+            start_periodic(on_update=lambda r: self.ui_queue.put(
+                ("reply", {"reply": "আমি GitHub থেকে নতুন আপডেট "
+                           f"নিয়েছি ({len(r.get('changed', []))}টা ফাইল)। "
+                           "পরেরবার চালু করলেই নতুনটা চলবে।",
+                           "emotion": "happy"})))
+        except Exception:
+            pass
         self.remote_server = None
         import os as _os
         if _os.environ.get("AYESHA_REMOTE", "1") == "1":
@@ -305,6 +317,10 @@ class AyeshaApp:
                           corner_radius=50, fg_color=self.SURFACE2,
                           hover_color="#2A1B5E",
                           command=self._preview_voice).pack(side="left", padx=4)
+            ctk.CTkButton(toggles, text="🧠 মেমোরি", width=100,
+                          corner_radius=50, fg_color=self.SURFACE2,
+                          hover_color="#2A1B5E",
+                          command=self._open_memory).pack(side="left", padx=4)
             ctk.CTkButton(toggles, text="➕ আমার ছবি যোগ করো", width=150,
                           corner_radius=50, fg_color=self.SURFACE2,
                           hover_color="#2A1B5E",
@@ -410,6 +426,9 @@ class AyeshaApp:
         tk.Button(toggles, text="শুনে দেখো", bg=self.SURFACE2, fg=self.TEXT,
                   relief="flat", command=self._preview_voice).pack(
                       side="left", padx=4)
+        tk.Button(toggles, text="🧠 মেমোরি", bg=self.SURFACE2,
+                  fg=self.TEXT, relief="flat",
+                  command=self._open_memory).pack(side="left", padx=4)
         tk.Button(toggles, text="➕ আমার ছবি যোগ করো", bg=self.SURFACE2,
                   fg=self.TEXT, relief="flat",
                   command=self._add_my_picture).pack(side="left", padx=4)
@@ -564,12 +583,18 @@ class AyeshaApp:
         try:
             while True:
                 kind, payload = self.ui_queue.get_nowait()
-                if kind == "reply":
+                if kind == "reply_sentence":
+                    # Sentence 1 is spoken/shown the moment it lands.
+                    self._speak(payload)
+                    self._append("আয়েশা", payload)
+                    self._set_status("")
+                elif kind == "reply":
                     result = payload
                     # v2.7.2: কণ্ঠ আগে শুরু, লেখা সঙ্গে সঙ্গে —
                     # দুটো একসাথে, কণ্ঠ পেছনে পড়ে থাকে না।
-                    self._speak(result["reply"])
-                    self._append("আয়েশা", result["reply"])
+                    if not result.get("streamed"):
+                        self._speak(result["reply"])
+                        self._append("আয়েশা", result["reply"])
                     self._set_emotion(result.get("emotion", "happy"))
                     self._execute_reply_actions(result)
                     self._set_status("")
@@ -583,7 +608,7 @@ class AyeshaApp:
                     self._ask_confirmation(payload)
         except queue.Empty:
             pass
-        self.app.after(30, self._poll_queue)
+        self.app.after(50, self._poll_queue)
 
     def _execute_reply_actions(self, result):
         for action in result.get("actions", []) or []:
@@ -620,6 +645,8 @@ class AyeshaApp:
                         self.avatar.add_custom_picture()
                 except Exception as exc:
                     logger.debug("character change failed: %s", exc)
+            elif action.get("action") == "open_memory_window":
+                self._open_memory()
             elif action.get("action") == "open_vault_window":
                 try:
                     from ui.vault_window import open_vault_window
@@ -727,6 +754,17 @@ class AyeshaApp:
                             encoding="utf-8")
         except Exception as exc:
             logger.debug("settings save failed: %s", exc)
+
+    def _open_memory(self):
+        """🧠 মেমোরি বাটন: দেখা/খোঁজা/যোগ/বদলানো/মোছা/ফিরিয়ে আনা।"""
+        try:
+            from ui.memory_window import open_memory_window
+            result = open_memory_window(parent=self.app)
+            if not result.get("ok"):
+                self._say_system(result.get("message", "মেমোরি খোলা গেল না।"))
+        except Exception as exc:
+            logger.debug("memory window failed: %s", exc)
+            self._say_system("মেমোরির জানালা খুলতে পারলাম না।")
 
     def _add_my_picture(self):
         """'আমার ছবি যোগ করো' button: own picture -> new character."""
@@ -931,7 +969,9 @@ class AyeshaApp:
         def worker():
             try:
                 result = self.assistant.process(
-                    text, confirm_callback=self._confirm_from_worker)
+                    text, confirm_callback=self._confirm_from_worker,
+                    on_reply_sentence=lambda s: self.ui_queue.put(
+                        ("reply_sentence", s)))
             except Exception as exc:
                 logger.exception("process failed")
                 result = {"reply": f"দুঃখিত, একটা সমস্যা হয়েছে: {exc}",

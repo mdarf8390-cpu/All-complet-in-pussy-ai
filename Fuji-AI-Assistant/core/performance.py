@@ -21,7 +21,7 @@ What lives here (all stdlib-only; psutil used opportunistically):
   size the model, avatar FPS and listener frame to the machine.
 
 Avatar throttling (applied by ui/floating_avatar.py, not here):
-``AYESHA_AVATAR_FPS`` (default 30 while talking/moving) and
+``AYESHA_AVATAR_FPS`` (default 20 while talking/moving) and
 ``AYESHA_AVATAR_IDLE_FPS`` (default 8 while idle — blinking/breathing
 does not need 30 fps, and on a low-RAM PC the saved CPU goes to the
 model).  ``avatar_fps(idle=...)`` below resolves those env vars.
@@ -328,9 +328,13 @@ def detect_low_ram(threshold_gb: float = 8.0,
 
 
 def avatar_fps(idle: bool = False) -> int:
-    """Avatar frame cap: AYESHA_AVATAR_FPS (30) / AYESHA_AVATAR_IDLE_FPS (8)."""
+    """Avatar frame cap: AYESHA_AVATAR_FPS (20) / AYESHA_AVATAR_IDLE_FPS (8).
+
+    v2.7.5: 30fps on a transparent always-on-top window kept the
+    Windows compositor (GPU) busy non-stop; 20fps talking / 8fps
+    idle still looks smooth and roughly halves that cost."""
     name = "AYESHA_AVATAR_IDLE_FPS" if idle else "AYESHA_AVATAR_FPS"
-    default = 8 if idle else 30
+    default = 8 if idle else 20
     try:
         return max(1, min(60, int(os.environ.get(name, default))))
     except (TypeError, ValueError):
@@ -350,7 +354,7 @@ def recommended_settings(total_gb: Optional[float] = None,
         "cpu_count": cpus,
         # qwen3:1.7b is the default; 0.6b keeps a <8 GB PC responsive.
         "model": "qwen3:0.6b" if low else "qwen3:1.7b",
-        "avatar_fps": 15 if low else avatar_fps(),
+        "avatar_fps": 12 if low else avatar_fps(),
         "avatar_idle_fps": 5 if low else avatar_fps(idle=True),
         # Bigger listener frames = fewer wake-ups/CPU, slightly more
         # latency; smaller frames react faster on a capable PC.

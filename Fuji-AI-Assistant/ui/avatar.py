@@ -84,7 +84,7 @@ class AvatarWidget:
         self.widget = tk.Label(parent, **kwargs)
         self._show("ayesha.png")
         self.widget.bind("<Destroy>", self._on_destroy)
-        self.widget.after(40, self._tick)
+        self.widget.after(100, self._tick)
 
     # -- geometry passthrough -------------------------------------------------
     def pack(self, **kwargs):
@@ -123,7 +123,7 @@ class AvatarWidget:
         except Exception:
             logger.exception("avatar widget tick failed")
         if not self._destroyed:
-            self.widget.after(40, self._tick)
+            self.widget.after(100, self._tick)
 
     def _show(self, relpath: str) -> None:
         if relpath == self._current:

@@ -163,6 +163,16 @@ def open_memory_window(parent=None, memory=None) -> dict:
         if result["ok"]:
             refresh()
 
+    def on_add() -> None:
+        text = simpledialog.askstring(
+            "নতুন মেমোরি", "কী মনে রাখবো, লিখো:", parent=window)
+        if not text or not text.strip():
+            return
+        result = memory.remember(text.strip())
+        status.set(result.get("message", "মনে রাখলাম।")
+                   if isinstance(result, dict) else "মনে রাখলাম।")
+        refresh()
+
     def on_undo() -> None:
         result = memory.undo_last_delete()
         status.set(result["message"])
@@ -177,7 +187,8 @@ def open_memory_window(parent=None, memory=None) -> dict:
 
     buttons = tk.Frame(window)
     buttons.pack(fill="x", padx=8, pady=6)
-    for label, cmd in [("বদলাও (Edit)", on_edit),
+    for label, cmd in [("➕ নতুন যোগ করো", on_add),
+                       ("বদলাও (Edit)", on_edit),
                        ("মুছো (Delete)", on_delete),
                        ("সব মুছো (Delete all)", on_delete_all),
                        ("ফিরিয়ে আনো (Undo)", on_undo),
@@ -188,6 +199,8 @@ def open_memory_window(parent=None, memory=None) -> dict:
     tk.Label(window, textvariable=status, wraplength=600,
              justify="left").pack(fill="x", padx=8, pady=6, anchor="w")
 
+    listbox.bind("<Double-Button-1>", lambda _e: on_edit())
+    listbox.bind("<Delete>", lambda _e: on_delete())
     refresh()
     search_entry.focus_set()
 

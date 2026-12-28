@@ -124,7 +124,7 @@ class VadTests(unittest.TestCase):
         states = self.feed(0.15, 20)              # 600 ms of speech
         self.assertIn("speech", states)
         self.assertTrue(self.vad.in_utterance)
-        states = self.feed(0.001, 40)             # 1.2 s silence
+        states = self.feed(0.001, 70)             # 2.1 s silence (v2.7.5 endpoint 1.6s)
         self.assertIn("hangover", states)
         self.assertIn("utterance_end", states)
         self.assertFalse(self.vad.in_utterance)

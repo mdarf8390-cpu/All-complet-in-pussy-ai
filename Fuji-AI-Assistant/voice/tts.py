@@ -402,7 +402,7 @@ class TextToSpeech:
         hedged = False
         while finished < (2 if hedged else 1):
             try:
-                tmp = done.get(timeout=0.6 if not hedged else 8)
+                tmp = done.get(timeout=0.35 if not hedged else 8)
             except Exception:
                 if not hedged:
                     hedged = True
@@ -650,7 +650,7 @@ def _clean_for_speech(text) -> str:
     return text.strip(" \t\r\n-–—")
 
 
-def _split_chunks(text: str, first_max: int = 34,
+def _split_chunks(text: str, first_max: int = 26,
                   max_len: int = 160) -> list:
     """বাক্য ধরে ভাগ; প্রথম অংশ ছোট যাতে কণ্ঠ তাড়াতাড়ি শুরু হয়।"""
     text = re.sub(r"\s+", " ", (text or "")).strip()

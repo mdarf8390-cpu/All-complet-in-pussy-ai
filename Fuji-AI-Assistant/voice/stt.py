@@ -362,9 +362,9 @@ class SpeechToText:
         900 ms pause ends a phrase, 250 ms minimum phrase, dynamic
         energy threshold so quiet speech in a noisy room still counts."""
         recognizer.dynamic_energy_threshold = True
-        recognizer.pause_threshold = 0.9
+        recognizer.pause_threshold = 1.6  # v2.7.5: was 0.9, cut mid-sentence
         recognizer.phrase_threshold = 0.25
-        recognizer.non_speaking_duration = 0.5
+        recognizer.non_speaking_duration = 0.8  # keep word tails
 
     def _google_attempts(self, recognizer, audio, retries: int) -> str:
         """Recognize captured Google audio with enhanced-audio retries."""
@@ -472,7 +472,7 @@ class SpeechToText:
                        f"Could not open the microphone: {exc}")
         processor = FrameProcessor(sample_rate=SAMPLE_RATE)
         vad = processor.vad
-        pre_roll = deque(maxlen=10)       # 300 ms before speech onset
+        pre_roll = deque(maxlen=20)       # 600 ms before speech onset (v2.7.5, was 300)
         frames = []
         capturing = False
         deadline = time.monotonic() + timeout
@@ -546,7 +546,7 @@ class SpeechToText:
             "condition_on_previous_text": False,
         }
         if vad_filter:
-            kwargs["vad_parameters"] = {"min_silence_duration_ms": 500}
+            kwargs["vad_parameters"] = {"min_silence_duration_ms": 900}
         return kwargs
 
     def _collect_whisper(self, segments) -> str:

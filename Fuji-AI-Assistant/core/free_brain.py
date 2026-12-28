@@ -105,7 +105,7 @@ def _messages(user: str):
     now = datetime.datetime.now().strftime("%A, %d %B %Y, %I:%M %p")
     msgs = [{"role": "system",
              "content": SYSTEM + f" এখন সময়: {now} (ঢাকা)।"}]
-    msgs += _history[-24:]
+    msgs += _history[-10:]  # v2.7.5: smaller prompt = faster first reply
     msgs.append({"role": "user", "content": user})
     return msgs
 
@@ -177,9 +177,9 @@ def web_search(query: str) -> str:
 def _openai_compat(url, model, user, headers=None):
     resp = requests.post(
         url, json={"model": model, "messages": _messages(user),
-                   "temperature": 0.45, "max_tokens": 200},
+                   "temperature": 0.45, "max_tokens": 120},
         headers={"User-Agent": "AyeshaRemote/1.7", **(headers or {})},
-        timeout=(3, 9))
+        timeout=(2, 7))
     resp.raise_for_status()
     data = resp.json()
     return data["choices"][0]["message"]["content"].strip()

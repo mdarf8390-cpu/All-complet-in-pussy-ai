@@ -457,12 +457,12 @@ class VADConfig:
     frame_ms: float = 30.0
     threshold_factor: float = 2.2     # threshold = floor*factor + min_rms
     min_rms: float = 0.010
-    hangover_ms: float = 300.0
+    hangover_ms: float = 600.0   # v2.7.5: was 300 - cut word tails
     min_speech_ms: float = 250.0
-    end_silence_ms: float = 900.0
-    max_utterance_s: float = 15.0
+    end_silence_ms: float = 1600.0  # v2.7.5: was 900 - mic cut early, rest missed
+    max_utterance_s: float = 20.0
     noise_ema_alpha: float = 0.05
-    candidate_gap_ms: float = 180.0   # pause tolerated while confirming
+    candidate_gap_ms: float = 350.0   # pause tolerated while confirming
     initial_noise_floor: float = 0.004
 
     @classmethod

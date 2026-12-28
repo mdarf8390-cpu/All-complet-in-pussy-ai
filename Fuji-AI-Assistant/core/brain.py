@@ -61,17 +61,35 @@ def _env_int(name: str, default: int) -> int:
 
 def context_char_budget() -> int:
     """Max chars of history/context sent to the model (smaller=faster)."""
-    return max(500, _env_int("AYESHA_CONTEXT_CHARS", 4000))
+    return max(500, _env_int("AYESHA_CONTEXT_CHARS", 2500))
 
 
 def max_tokens() -> int:
     """Reply length cap; short replies start speaking sooner."""
-    return max(16, _env_int("AYESHA_MAX_TOKENS", 220))
+    return max(16, _env_int("AYESHA_MAX_TOKENS", 140))
 
 
 def keep_alive() -> str:
     """How long Ollama keeps the model loaded after a request."""
-    return os.environ.get("AYESHA_KEEP_ALIVE", "30m") or "30m"
+    return os.environ.get("AYESHA_KEEP_ALIVE", "10m") or "10m"
+
+
+def ollama_options(**extra) -> dict:
+    """v2.7.5 GPU cap: Ollama defaults to offloading EVERY layer
+    to the GPU, which pinned Arafat's GPU at 90-100%.  Default is
+    now CPU-only (num_gpu=0) so average GPU stays well under
+    30-50%; the free online brains answer first anyway and Ollama
+    is only a hedged fallback.  Set AYESHA_OLLAMA_GPU_LAYERS to a
+    small number (e.g. 8) to give some layers back to the GPU."""
+    opts = {
+        "temperature": 0.45, "top_p": 0.9,
+        "num_ctx": max(512, _env_int("AYESHA_NUM_CTX", 1024)),
+        "num_predict": max_tokens(),
+        "num_thread": max(1, min(4, (os.cpu_count() or 4) - 1)),
+        "num_gpu": max(0, _env_int("AYESHA_OLLAMA_GPU_LAYERS", 0)),
+    }
+    opts.update(extra)
+    return opts
 
 
 def trim_context(turns, char_budget=None, max_turns=None):
@@ -217,7 +235,7 @@ class Brain:
                     self.url,
                     json={"model": self.model, "prompt": "হাই",
                           "stream": False, "keep_alive": keep_alive(),
-                          "options": {"num_predict": 1}},
+                          "options": ollama_options(num_predict=1)},
                     timeout=REQUEST_TIMEOUT,
                 )
                 self._ping_cache = (time.monotonic(), True)
@@ -303,13 +321,7 @@ class Brain:
 
             "keep_alive": keep_alive(),
 
-            "options": {
-                "temperature": 0.3,
-                "top_p": 0.9,
-                "num_ctx": 2048,
-                "num_predict": max_tokens(),
-                "num_thread": 4
-            }
+            "options": ollama_options(temperature=0.3)
 
         }
 
@@ -499,6 +511,7 @@ class Brain:
         # করে তারপর Ollama-তে যাওয়া হতো, তাই কণ্ঠ দেরিতে আসত।
         import queue as _queue
         events: "_queue.Queue" = _queue.Queue()
+        stop_ollama = threading.Event()
 
         def _free_producer():
             try:
@@ -513,6 +526,13 @@ class Brain:
 
         def _ollama_producer():
             collected = []
+            # v2.7.5 hedge: give the free brains a head start.  If
+            # one answers within ~0.7s Ollama never even starts --
+            # before, it generated a full reply on the GPU for
+            # EVERY message even when it lost the race.
+            if stop_ollama.wait(0.7):
+                events.put(("ollama", None))
+                return
             try:
                 if requests is None or not self.ping():
                     events.put(("ollama", None))
@@ -522,18 +542,16 @@ class Brain:
                     "prompt": self._stream_prompt(text),
                     "stream": True,
                     "keep_alive": keep_alive(),
-                    "options": {
-                        "temperature": 0.45, "top_p": 0.9,
-                        "num_ctx": 2048,
-                        "num_predict": max_tokens(),
-                        "num_thread": 4,
-                    },
+                    "options": ollama_options(),
                 }
                 streamer = SentenceStreamer()
                 with requests.post(self.url, json=payload, stream=True,
                                    timeout=(2, REQUEST_TIMEOUT)) as response:
                     response.raise_for_status()
                     for line in response.iter_lines():
+                        if stop_ollama.is_set():
+                            response.close()  # loser: stop GPU/CPU work
+                            break
                         if not line:
                             continue
                         try:
@@ -584,6 +602,8 @@ class Brain:
                 continue
             if winner is None:
                 winner = source
+                if winner != "ollama":
+                    stop_ollama.set()  # free brain won: cancel Ollama
             if source != winner:
                 continue
             spoken.append(sentence)

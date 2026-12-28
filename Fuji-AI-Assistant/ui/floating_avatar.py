@@ -497,6 +497,11 @@ class FloatingAvatar:
         return bg
 
     def _apply_opacity(self) -> None:
+        # v2.7.5: -alpha (even 1.0) makes Windows treat her as a
+        # layered window and recomposite her on the GPU every
+        # frame.  Fully opaque -> do not set it at all.
+        if self._opacity >= 0.999:
+            return
         try:
             self.window.attributes("-alpha", self._opacity)
         except Exception:
@@ -555,9 +560,23 @@ class FloatingAvatar:
         else:
             self._queue.put(fn)
 
+    def _tick_ms(self) -> int:
+        """v2.7.5 adaptive frame rate (was a fixed 33ms/30fps even
+        while idle, which kept GPU/compositor at 90-100%):
+        hidden/minimised 2fps, idle 8fps, talking/moving 20fps."""
+        if self._minimized or not self._visible:
+            return 500
+        try:
+            from core.performance import avatar_fps
+            active = (self._talking or self._anim is not None
+                      or self._shake_start is not None)
+            return max(33, round(1000 / avatar_fps(idle=not active)))
+        except Exception:
+            return 50 if (self._talking or self._anim is not None) else 125
+
     def _schedule_tick(self) -> None:
         if not self._destroyed:
-            self._after_id = self.window.after(33, self._tick)
+            self._after_id = self.window.after(self._tick_ms(), self._tick)
 
     def _tick(self) -> None:
         if self._destroyed:
@@ -571,6 +590,9 @@ class FloatingAvatar:
                 logger.exception("avatar queued call failed")
             if self._destroyed:
                 return
+        if self._minimized or not self._visible:
+            self._schedule_tick()
+            return
         try:
             frame = self._state.update()
             sprite = frame.sprite
@@ -611,11 +633,15 @@ class FloatingAvatar:
                     self._shake_start = None
                 else:                 # decaying flinch oscillation
                     shake = 7 * (1 - progress) * math.sin(progress * 4 * math.pi)
-            self._label.place(
-                x=8 + round(frame.dx + shake + transform.dx)
-                - (img_w - self.size) // 2,
-                y=8 + round(frame.dy + transform.dy)
-                - (img_h - int(self.size * 520 / 400)) // 2)
+            pos = (8 + round(frame.dx + shake + transform.dx)
+                   - (img_w - self.size) // 2,
+                   8 + round(frame.dy + transform.dy)
+                   - (img_h - int(self.size * 520 / 400)) // 2)
+            if pos != getattr(self, "_last_place", None):
+                # place() every frame forces a full recomposite of
+                # the transparent window; only move when she moved.
+                self._last_place = pos
+                self._label.place(x=pos[0], y=pos[1])
         except Exception:
             logger.exception("avatar animation tick failed")
         self._schedule_tick()
@@ -639,9 +665,12 @@ class FloatingAvatar:
         Returns the rendered image size for centring.
         """
         resolved = self._resolve_sprite(relpath)
-        angle = round(transform.angle / 1) * 1
-        sx = round(transform.scale_x / 0.01) * 0.01
-        sy = round(transform.scale_y / 0.01) * 0.01
+        # Coarse quantisation (3 degrees / 0.03 scale): idle sway
+        # then reuses cached PhotoImages instead of building a new
+        # resized/rotated image almost every frame (GPU/CPU churn).
+        angle = round(transform.angle / 3) * 3
+        sx = round(transform.scale_x / 0.03) * 0.03
+        sy = round(transform.scale_y / 0.03) * 0.03
         if angle % 360:
             # Shrink while tilted/spinning so she stays in-window.
             a = math.radians(angle)
@@ -660,7 +689,7 @@ class FloatingAvatar:
                 self._pil_cache[base_key] = img
             if transform.flip:
                 img = img.transpose(Image.FLIP_LEFT_RIGHT)
-            if abs(sx - 1) > 0.01 or abs(sy - 1) > 0.01:
+            if abs(sx - 1) > 0.015 or abs(sy - 1) > 0.015:
                 img = img.resize(
                     (max(1, round(img.width * sx)),
                      max(1, round(img.height * sy))), Image.LANCZOS)
@@ -669,7 +698,7 @@ class FloatingAvatar:
                                  expand=True)
             photo = ImageTk.PhotoImage(img)
             img_w, img_h = img.width, img.height
-            if len(self._render_cache) > 600:
+            if len(self._render_cache) > 240:
                 self._render_cache.clear()
             self._render_cache[key] = (photo, img_w, img_h)
         if key != self._current_sprite:

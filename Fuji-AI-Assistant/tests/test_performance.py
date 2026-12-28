@@ -80,14 +80,15 @@ class BrainStreamTests(unittest.TestCase):
                 self.assertTrue(sentences, text)
 
     def test_ask_stream_fallback_without_ollama(self):
-        with mock.patch.object(self.brain, "ping", return_value=False):
+        with mock.patch("core.free_brain.free_chat", return_value=None), \
+             mock.patch.object(self.brain, "ping", return_value=False):
             sentences = list(
                 self.brain.ask_stream("কোয়ান্টাম পদার্থবিদ্যা বোঝাও"))
-        self.assertTrue(sentences)
-        self.assertIn("Ollama", " ".join(sentences))
+        self.assertTrue(sentences)  # local fallback converses, never silent
         # ask_text still works on top of the stream
-        with mock.patch.object(self.brain, "ping", return_value=False):
-            self.assertIn("Ollama", self.brain.ask_text("মহাবিশ্ব বোঝাও"))
+        with mock.patch("core.free_brain.free_chat", return_value=None), \
+             mock.patch.object(self.brain, "ping", return_value=False):
+            self.assertTrue(self.brain.ask_text("মহাবিশ্ব বোঝাও"))
 
     def test_ask_stream_streams_ollama_sentences(self):
         import core.brain as brain_mod
@@ -106,6 +107,9 @@ class BrainStreamTests(unittest.TestCase):
             def raise_for_status(self):
                 pass
 
+            def close(self):
+                pass
+
             def iter_lines(self):
                 return iter(lines)
 
@@ -115,15 +119,16 @@ class BrainStreamTests(unittest.TestCase):
             captured.update(url=url, payload=json, stream=stream)
             return FakeResponse()
 
-        with mock.patch.object(self.brain, "ping", return_value=True), \
+        with mock.patch("core.free_brain.free_chat", return_value=None), \
+                mock.patch.object(self.brain, "ping", return_value=True), \
                 mock.patch.object(brain_mod.requests, "post", fake_post):
             sentences = list(self.brain.ask_stream("কিছু একটা বলো"))
         self.assertEqual(sentences, ["আমি ভালো আছি।", "তুমি কেমন আছো?"])
         self.assertTrue(captured["stream"])
         self.assertTrue(captured["payload"]["stream"])
-        self.assertEqual(captured["payload"]["keep_alive"], "30m")
+        self.assertEqual(captured["payload"]["keep_alive"], "10m")
         self.assertEqual(
-            captured["payload"]["options"]["num_predict"], 220)
+            captured["payload"]["options"]["num_predict"], 140)
 
     def test_context_trimming(self):
         from core.brain import trim_context
@@ -185,7 +190,7 @@ class MachineSizingTests(unittest.TestCase):
         self.assertLess(low["avatar_fps"], 30)
         high = recommended_settings(total_gb=16, cpu_count=8)
         self.assertEqual(high["model"], "qwen3:1.7b")
-        self.assertEqual(high["avatar_fps"], 30)
+        self.assertEqual(high["avatar_fps"], 20)
         self.assertEqual(high["avatar_idle_fps"], 8)
 
     def test_avatar_fps_env(self):
@@ -209,7 +214,7 @@ class TtsStreamTests(unittest.TestCase):
         events = []
         with mock.patch.object(
                 voice, "_speak_now",
-                side_effect=lambda t: spoken.append(t) or True):
+                side_effect=lambda t, *a, **k: (k.get('on_start') and k['on_start'](), spoken.append(t), True)[2]):
             voice.speak_stream(
                 iter(["প্রথম বাক্য।", "দ্বিতীয় বাক্য।"]),
                 on_start=lambda: events.append("start"),
