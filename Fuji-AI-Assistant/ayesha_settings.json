@@ -1,5 +1,5 @@
 {
-  "settings_version": 284,
+  "settings_version": 285,
   "character_name": "Ayesha",
   "character_size": 220,
   "voice_enabled": true,
@@ -15,6 +15,6 @@
   "proactive": true,
   "screen_monitor": true,
   "desktop_mate": true,
-  "avatar_3d": true,
+  "avatar_3d": false,
   "cinematic": true
 }

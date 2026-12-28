@@ -70,6 +70,13 @@ INTENT_KEYWORDS = [
     "খুঁজো", "সার্চ", "নোট", "কাজ", "সময়", "কম্পিউটার", "মোবাইল",
     "বিকাশ", "নগদ", "দারাজ", "খারাপ", "ভালো", "কেমন", "ক্লান্ত",
     "খুশি", "রাগ", "একা", "ধন্যবাদ", "হ্যালো",
+    # v2.8.5 protected command words: never fuzzy-mangle these
+    # (স্ক্রিনশট নাও was becoming স্ক্রিন নিভাও = screenshot lost).
+    "স্ক্রিনশট", "screenshot", "নাও", "বাড়াও", "কমাও", "স্ক্রল",
+    "ক্লিক", "টাইপ", "ওয়াইফাই", "ব্লুটুথ", "শাটডাউন", "রিস্টার্ট",
+    "আনলক", "মিউট", "ব্রাইটনেস", "ফাইল", "ফোল্ডার", "ডাউনলোড",
+    "আপলোড", "কপি", "পেস্ট", "সেভ", "আরাফাত", "নাম", "আজকে",
+    "বার", "তারিখ", "শোনো", "দেখো", "বলো", "করো", "দাও",
 ]
 
 _FILLERS = ("হুম", "আচ্ছা", "আচ্ছা শোনো", "শোনো", "এই", "ওই", "মানে", "ইয়ে")
@@ -179,7 +186,7 @@ def correct_mishearings(text: str) -> Tuple[str, List[Tuple[str, str]]]:
             score = similarity(token.lower(), keyword.lower())
             if score > best_score:
                 best, best_score = keyword, score
-        if best and best_score >= 0.74 and skeleton(token)[:1] == skeleton(best)[:1]:
+        if best and best_score >= 0.82 and skeleton(token)[:1] == skeleton(best)[:1]:
             new_tokens.append(best)
             corrections.append((token, best))
         else:

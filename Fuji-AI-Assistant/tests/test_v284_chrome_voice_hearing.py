@@ -56,12 +56,12 @@ class TestSettingsClean(unittest.TestCase):
     def test_shipped_settings_clean(self):
         import json
         data = json.loads(src("ayesha_settings.json"))
-        self.assertEqual(data["settings_version"], 284)
+        self.assertEqual(data["settings_version"], 285)
         self.assertTrue(data["listener_enabled"])
         self.assertNotIn("features", data)
 
     def test_save_writes_clean_keys(self):
-        self.assertIn('"settings_version": 284', src("main.py"))
+        self.assertIn('"settings_version": 285', src("main.py"))
 
 
 if __name__ == "__main__":

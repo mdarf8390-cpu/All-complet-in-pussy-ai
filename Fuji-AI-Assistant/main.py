@@ -51,7 +51,7 @@ def load_settings() -> dict:
         "proactive": True,
         "screen_monitor": True,  # 👁️ সবসময় স্ক্রিন দেখা (কম GPU)
         "desktop_mate": True,  # 🪟 Desktop Mate: নিজে বসে/ঘোরে/পড়ে
-        "avatar_3d": True,  # v2.8.2 আসল 3D মডেল (flat ছবি নয়)
+        "avatar_3d": False,  # v2.8.5 native floating avatar default; web 3D opt-in only
         "cinematic": True,  # v2.8.3 Stonic-স্টাইল সিনেমাটিক স্টেজ
     }
     path = BASE_DIR / "ayesha_settings.json"
@@ -86,12 +86,15 @@ def load_settings() -> dict:
         # v2.8.4 settings clean: old/messed settings reset once to
         # known-good defaults (mic+voice+avatar ON); his voice
         # choice, character and size are kept. Memory untouched.
-        if int(data.get("settings_version", 0) or 0) < 284:
+        if int(data.get("settings_version", 0) or 0) < 285:
             for key in ("listener_enabled", "voice_enabled",
                         "floating_avatar", "desktop_mate",
-                        "cinematic", "screen_monitor", "proactive",
-                        "avatar_3d"):
+                        "cinematic", "screen_monitor", "proactive"):
                 settings[key] = True
+            # v2.8.5: avatar must float natively on the desktop,
+            # never inside Chrome/a web window. Old avatar_3d=True
+            # (webview) is reset once; AYESHA_AVATAR_3D=1 opts in.
+            settings["avatar_3d"] = False
         # v2.8.0: আগের ডিফল্ট কণ্ঠ থাকলে মিষ্টি নরমটায় যাবে
         # (নিজে বেছে নেওয়া অন্য কণ্ঠ বদলাবে না)।
         if settings.get("tts_voice_key") == "natural_ayesha":
@@ -1290,7 +1293,7 @@ class AyeshaApp:
             path = BASE_DIR / "ayesha_settings.json"
             # v2.8.4: write ONLY clean known keys (old legacy junk
             # merged back in every save was part of the mess).
-            data = {"settings_version": 284}
+            data = {"settings_version": 285}
             data["tts_voice"] = self.settings["tts_voice"]
             data["tts_voice_key"] = self.settings.get("tts_voice_key", "sweet_sensitive")
             data["desktop_mate"] = bool(
@@ -1489,12 +1492,13 @@ class AyeshaApp:
         if not self.settings["floating_avatar"]:
             return
         try:
-            # v2.8.2: true 3D by default (original built-in model,
-            # Desktop Mate style). AYESHA_AVATAR_3D=0 -> sprite.
-            want_3d = bool(self.settings.get("avatar_3d", True))
+            # v2.8.5: NATIVE floating desktop avatar by default
+            # (frameless, transparent, always-on-top Tk window that
+            # sits/walks on the taskbar — Desktop Mate style).
+            # The web/3D viewer is opt-in ONLY via env, so she can
+            # never appear inside Chrome or a web page again.
             env3d = os.environ.get("AYESHA_AVATAR_3D", "").strip().lower()
-            if env3d in {"0", "false", "no"}:
-                want_3d = False
+            want_3d = env3d in {"1", "true", "yes"}
             if want_3d:
                 try:
                     import webview  # noqa: F401  transparent 3D window

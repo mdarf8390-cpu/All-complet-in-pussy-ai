@@ -170,7 +170,9 @@ class VRMAvatarApiTests(unittest.TestCase):
         avatar.destroy()
         avatar.destroy()  # idempotent
 
-    def test_show_opens_browser_once_then_unhides_via_state(self):
+    def test_show_never_opens_browser(self):
+        # v2.8.5: avatar is native floating; web viewer must
+        # never fall back to a Chrome/browser tab.
         with tempfile.TemporaryDirectory() as tmp:
             model = Path(tmp) / "ayesha.vrm"
             model.write_bytes(b"fake")
@@ -179,21 +181,10 @@ class VRMAvatarApiTests(unittest.TestCase):
             with mock.patch.object(avatar, "_ensure_server",
                                    return_value=fake_url), \
                     mock.patch("ui.vrm_avatar.launcher.webbrowser.open") as open_mock:
-                self.assertEqual(avatar.show(), fake_url)
-                self.assertTrue(avatar.state.visible)
-                open_mock.assert_called_once_with(fake_url)
-                avatar.hide()
-                self.assertFalse(avatar.state.visible)
-                avatar.show()          # un-hide, no second tab
-                open_mock.assert_called_once()
-                avatar.toggle()        # -> hide
-                self.assertFalse(avatar.state.visible)
-                avatar.toggle()        # -> show again
-                self.assertTrue(avatar.state.visible)
-                avatar.show(force_open=True)   # explicit fresh tab
-                self.assertEqual(open_mock.call_count, 2)
+                with self.assertRaises(RuntimeError):
+                    avatar.show()
+                open_mock.assert_not_called()
             avatar.destroy()
-
 
 class ViewerPageTests(unittest.TestCase):
     @classmethod

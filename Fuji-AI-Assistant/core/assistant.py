@@ -381,6 +381,12 @@ class AyeshaAssistant:
                     "requires_confirmation": False}
 
         confirm = confirm_callback or self.confirm_callback
+        # v2.8.5: "আয়েশা শোনো ইউটিউব খোলো" — the wake prefix is
+        # not part of the command (it was treated as a song title).
+        import re as _re
+        text = _re.sub(
+            r"^(আয়েশা|আইশা|ayesha|aisha)[\s,।.!-]*(শোনো|শুনো|ওঠো|"
+            r"wake up)?[\s,।.!-]*", "", text, flags=_re.IGNORECASE).strip() or text
         pending_result = self._handle_pending(text)
         if pending_result is not None:
             self._remember(text, pending_result["reply"])

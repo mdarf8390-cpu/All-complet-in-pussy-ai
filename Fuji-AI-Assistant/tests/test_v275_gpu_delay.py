@@ -64,7 +64,7 @@ class MicEndpointTest(unittest.TestCase):
     def test_longer_endpoint_and_preroll(self):
         from voice.audio_processing import VADConfig
         cfg = VADConfig()
-        self.assertGreaterEqual(cfg.end_silence_ms, 1500)
+        self.assertLessEqual(cfg.end_silence_ms, 900)  # v2.8.5 fast turn end
         self.assertGreaterEqual(cfg.hangover_ms, 500)
         src = (ROOT/"voice/stt.py").read_text(encoding="utf-8")
         self.assertIn("pause_threshold = 1.6", src)

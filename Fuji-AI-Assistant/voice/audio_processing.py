@@ -459,7 +459,7 @@ class VADConfig:
     min_rms: float = 0.0012  # v2.8.2: far/soft voice RMS ~0.002 still counts
     hangover_ms: float = 600.0   # v2.7.5: was 300 - cut word tails
     min_speech_ms: float = 120.0  # v2.8.2: soft short words kept
-    end_silence_ms: float = 1100.0  # v2.8.4: 1600 felt late every turn; 1100 still keeps mid-pauses
+    end_silence_ms: float = 850.0  # v2.8.5: Muse-fast turn end; pre-roll+hangover keep mid-pauses
     max_utterance_s: float = 20.0
     noise_ema_alpha: float = 0.05
     candidate_gap_ms: float = 600.0   # v2.8.2: soft speech dips tolerated

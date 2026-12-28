@@ -106,7 +106,7 @@ class True3DTests(unittest.TestCase):
 
     def test_3d_default_on(self):
         src = (ROOT / "main.py").read_text(encoding="utf-8")
-        self.assertIn('"avatar_3d": True', src)
+        self.assertIn('"avatar_3d": False', src)  # v2.8.5 native default
 
 
 if __name__ == "__main__":

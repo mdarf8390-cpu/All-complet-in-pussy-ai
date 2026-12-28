@@ -231,7 +231,10 @@ class ReasoningEngine:
             # open/search word, or a bare 1-2 word command.
             has_command = any(w in lowered for w in
                               self.OPEN_WORDS + self.SEARCH_WORDS)
-            if not has_command and len(lowered.split()) > 2:
+            # v2.8.5: a bare app name ("ক্রোম") is talk, not a
+            # command — never open anything without an explicit
+            # open/search/play verb.
+            if not has_command:
                 continue
             if any(alias in lowered for alias in aliases):
                 decision.intent = keyword

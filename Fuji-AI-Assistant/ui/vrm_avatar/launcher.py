@@ -432,7 +432,7 @@ class VRMAvatar:
         try:
             import webview  # pywebview, optional dependency
         except Exception:
-            logger.info("pywebview not installed; using browser for 3D avatar")
+            logger.info("pywebview not installed; 3D avatar unavailable (never browser)")
             return False
         try:
             self._window = webview.create_window(
@@ -446,7 +446,7 @@ class VRMAvatar:
                 resizable=True,
             )
         except Exception:
-            logger.warning("pywebview window failed; using browser",
+            logger.warning("pywebview window failed; 3D avatar unavailable (never browser)",
                            exc_info=True)
             self._window = None
             return False

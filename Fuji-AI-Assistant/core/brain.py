@@ -638,8 +638,12 @@ class Brain:
         import datetime
 
         t = text.lower().strip()
+        if t.strip(" ।.!?,") in {"আয়েশা", "আয়েশা শোনো", "শোনো", "ayesha"}:
+            return "শুনতেছি, বলো।"
         if any(w in t for w in ("কেমন আছো", "kemon acho", "how are you")):
             return "আমি ভালো আছি! তুমি কেমন আছো?"
+        if any(w in t for w in ("আমার নাম", "amar nam", "my name")):
+            return "তোমার নাম আরাফাত।"
         if any(w in t for w in ("তোমার নাম", "tomar nam", "your name", "তুমি কে")):
             return "আমার নাম আয়েশা। আমি তোমার বাংলা পার্সোনাল অ্যাসিস্ট্যান্ট।"
         if any(w in t for w in ("কয়টা বাজে", "কটা বাজে", "সময় কত",
